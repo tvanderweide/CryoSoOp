@@ -412,21 +412,34 @@ which is why only the buried rod positions are worth configuring.
 
 ## Testing
 
-MATLAB unit tests for the RFI excision path live in `tests/`
-(`rfi_excise_test.m`, `rfi_propose_bands_test.m`). Run `soop_setup_paths`
-first so the `rfi/`, `stages/`, and `lib/` folders are on the path, then from
-the `Processing/` folder:
+MATLAB unit tests live in `tests/` (`*_test.m`). `run_soop_tests` runs them in
+one MATLAB session, sets up the path itself, and errors (non-zero exit under
+`matlab -batch`) if any test fails. From the `Processing/` folder:
 
 ```matlab
-soop_setup_paths;
-runtests('tests')                          % functiontests suites (rfi_propose_bands_test)
-addpath('tests');  ok = rfi_excise_test();  assert(ok)   % function-style phase-safety test
+addpath('tests');
+run_soop_tests                                    % tests affected by uncommitted changes
+run_soop_tests('changed', 'DryRun', true)         % print the selection only
+run_soop_tests('changed', 'Base', 'origin/main')  % changes relative to another revision
+run_soop_tests('full')                            % everything
+run_soop_tests({'gating_test', 'viewer_unwrap_test'})   % named suites
 ```
 
-`runtests('tests')` runs the `functiontests`-style suites and skips
-`rfi_excise_test.m`, which is a plain function (not a `functiontests` file); it
-returns a PASS/FAIL logical, so it is called directly (with `tests/` on the
-path). All pipeline code is additionally kept `checkcode`-clean.
+`'changed'` compares the working tree (staged and unstaged edits plus untracked
+files) directly with `Base` (default `HEAD`) and selects suites by text
+reference: a changed source file selects the suites that name it or any source
+file that uses it; edits inside a viewer/library helper function select only the
+suites reaching that function; edits reaching the viewer layout or callbacks
+select every viewer suite; render files are also matched by the view names they
+draw; a data/config file selects the suites that name the file; comment-only
+and Markdown edits select nothing; a path-setup change, or a used source file
+with no test reach, selects the full set. The printed log shows the rule behind
+each selection. Run `run_soop_tests('full')` before publishing.
+
+`rfi_excise_test.m` is a plain function returning a PASS/FAIL logical rather
+than a `functiontests` file, so `runtests('tests')` skips it; `run_soop_tests`
+calls it and checks the result. All pipeline code is additionally kept
+`checkcode`-clean.
 
 ## Further reading
 

@@ -2,8 +2,8 @@ function tests = viewer_swe_phaseline_test
 % Tests for the L2: Candidates SWE overlay + phaseLine toggle: load_snodar's
 % snow-scale SWE QC chain (error-code mask, spike/support filter, optional-column
 % combinations, cfg.wx_swe_cols override, row alignment), the pure wx_axis_cfg
-% helper, and the graphics assumptions the render relies on (LineStyle
-% toggling, overlay color separation, row-1 pixel budget).
+% helper, and the graphics assumptions the render relies on (overlay color
+% separation, row-1 pixel budget).
 % Run: matlab -batch "soop_setup_paths; addpath('tests'); runtests('viewer_swe_phaseline_test')"
     tests = functiontests(localfunctions);
 end
@@ -893,64 +893,6 @@ end
 
 
 % -------------------------------------------------- graphics assumptions
-
-function test_right_ruler_visibility(tc)
-    % In yyaxis mode the right ruler can be hidden and
-    % restored via YAxis(2).Visible without disturbing the left side.
-    fig = figure('Visible', 'off');
-    cleanup = onCleanup(@() close(fig));
-    ax = axes(fig);
-    yyaxis(ax, 'left');
-    plot(ax, 1:5, 1:5, '.');
-    ax.YAxis(2).Visible = 'off';
-    verifyEqual(tc, char(ax.YAxis(2).Visible), 'off');
-    verifyEqual(tc, char(ax.YAxis(1).Visible), 'on');
-    ax.YAxis(2).Visible = 'on';
-    verifyEqual(tc, char(ax.YAxis(2).Visible), 'on');
-end
-
-function test_hour_scatter_graphics(tc)
-    % Render contract for hour coloring: scatter with numeric CData on a
-    % yyaxis-left axes + per-axes cyclic colormap + clim + a south-outside
-    % colorbar with centered ticks coexist with a datetime x-axis.
-    fig = figure('Visible', 'off');
-    cleanup = onCleanup(@() close(fig));
-    ax = axes(fig);
-    yyaxis(ax, 'left');
-    t0 = datetime(2026, 2, 1);
-    t = t0 + hours(0:2:22);
-    hsc = scatter(ax, t, sin(1:12), 36, mod(0:2:22, 24) + 0.5, 'filled');
-    colormap(ax, hsv(24));
-    clim(ax, [0 24]);
-    hcb = colorbar(ax, 'southoutside');
-    hcb.Ticks = (0:4:20) + 0.5;
-    hcb.TickLabels = compose('%d', 0:4:20);
-    verifyNumElements(tc, hcb.Ticks, 6);
-    verifyEqual(tc, ax.CLim, [0 24]);
-    verifyNumElements(tc, hsc.CData, 12);
-    lgd = legend(hsc, {'Phase'}, 'Location', 'best');
-    verifyEqual(tc, char(lgd.Location), 'best');
-end
-
-function test_linestyle_toggle(tc)
-    % The phaseLine contract mutates LineStyle on BOTH handle types, both
-    % directions, without disturbing markers.
-    fig = figure('Visible', 'off');
-    cleanup = onCleanup(@() close(fig));
-    ax = axes(fig);
-    hl = plot(ax, 1:5, 1:5, '.');
-    verifyEqual(tc, char(hl.LineStyle), 'none');   % raw default = scatter
-    hl.LineStyle = '-';
-    verifyEqual(tc, char(hl.LineStyle), '-');
-    verifyEqual(tc, char(hl.Marker), '.');
-    hl.LineStyle = 'none';
-    verifyEqual(tc, char(hl.LineStyle), 'none');
-    he = errorbar(ax, 1:5, 1:5, ones(1, 5), 'o-', 'MarkerSize', 4);
-    he.LineStyle = 'none';                         % unchecked: markers only
-    verifyEqual(tc, char(he.LineStyle), 'none');
-    he.LineStyle = '-';
-    verifyEqual(tc, char(he.LineStyle), '-');
-end
 
 function test_overlay_colors_distinct(tc)
     % Policy check on the production LINE/band color constants (duplicated

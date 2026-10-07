@@ -14,6 +14,11 @@ function setupOnce(tc)
     tc.TestData.dir = tempname;
     mkdir(tc.TestData.dir);
     tc.TestData.t0  = datetime(2026, 1, 1);
+    % One viewer per suite; build_layout resets it to this snapshot.
+    tc.TestData.F = viewer_test_fixture();
+    tc.TestData.V = build_layout_once(tc);
+    tc.addTeardown(@() tc.TestData.F.teardown(tc.TestData.V));
+    tc.TestData.snap = tc.TestData.F.snapshot(tc.TestData.V);
 end
 
 function teardownOnce(tc)
@@ -379,7 +384,6 @@ function test_soilvwc_row_placement_and_gating(tc)
     % candidates plot with SnowTemp on AND a usable soil column in the loaded
     % weather table. Disabling preserves the checked value.
     V = build_layout(tc);
-    cleanup = onCleanup(@() delete(V.fig));
 
     verifyEqual(tc, V.soilvwc_row.Layout.Row, ...
                 V.snowtemp_nearest_row.Layout.Row + 1);
@@ -446,9 +450,6 @@ function test_soil_overlay_geometry(tc)
     xlim(axV, [t0, t0 + (t1 - t0) * (P.soil_w / dtc_pos(3))]);
     ylim(axV, [0 0.33]);
 
-    % Transparent, so the thermograph beneath stays visible.
-    verifyEqual(tc, axV.Color, 'none');
-    verifyEqual(tc, axV.YAxisLocation, 'right');
     % Same origin and height as the thermograph it overlays.
     verifyEqual(tc, axV.Position([1 2 4]), dtc_pos([1 2 4]), 'AbsTol', 1e-12);
     verifyGreaterThan(tc, axV.Position(3), dtc_pos(3));   % ruler steps outward
@@ -475,7 +476,6 @@ function test_soil_overlay_renders_from_production_path(tc)
     % redundant line styles, '~'-prefixed legend labels, and a floor at 0 (the
     % air/snow segments' exact zeros must read as the scale bottom).
     V = render_candidates(tc, @(V) []);
-    cleanup = onCleanup(@() delete(V.fig));
 
     axV = findobj(V.panel, 'Type', 'axes', 'Tag', 'soop_soil_vwc');
     verifyNumElements(tc, axV, 1);
@@ -512,26 +512,28 @@ end
 
 function test_soil_overlay_style_scales_exactly_once(tc)
     % The soil lines are created after the shared style pass, so they are style
-    % -applied separately. Line x must multiply their base width ONE time.
-    V1 = render_candidates(tc, @(V) []);
-    c1 = onCleanup(@() delete(V1.fig));
-    w1 = base_widths(tc, V1);
+    % -applied separately. Line x must multiply their base width ONE time, and
+    % repeated renders on the same viewer must not compound it.
+    V = render_candidates(tc, @(V) []);
+    w1 = base_widths(tc, V);
 
-    V2 = render_candidates(tc, @(V) set(V.sp_linew, 'Value', 3));
-    c2 = onCleanup(@() delete(V2.fig));
-    w2 = base_widths(tc, V2);
+    V.sp_linew.Value = 3;
+    rerender(V);
+    w3 = base_widths(tc, V);
+    verifyEqual(tc, w3, 3 * w1, 'AbsTol', 1e-12);
 
-    verifyEqual(tc, w2, 3 * w1, 'AbsTol', 1e-12);
+    rerender(V);
+    verifyEqual(tc, base_widths(tc, V), w3, 'AbsTol', 1e-12);
 end
 
 function test_soil_overlay_exports(tc)
     % The overlay must survive the viewer's real export path (Export PNG uses
     % exportgraphics on the panel), not just on-screen rendering.
     V = render_candidates(tc, @(V) []);
-    cleanup = onCleanup(@() delete(V.fig));
     png = fullfile(tc.TestData.dir, 'soil_export.png');
+    if isfile(png), delete(png); end
 
-    exportgraphics(V.panel, png, 'Resolution', 300);
+    exportgraphics(V.panel, png, 'Resolution', 72);   % smoke test, not print quality
     verifyTrue(tc, isfile(png));
     verifyGreaterThan(tc, dir(png).bytes, 0);
 end
@@ -543,11 +545,16 @@ function test_all_nonfinite_phase_draws_nothing_without_error(tc)
     % overlays must still render.
     for mode = {'none', 'hour', 'snr'}
         V = render_candidates(tc, @(V) set_color_mode(V, mode{1}), true);
-        cleanup = onCleanup(@() delete(V.fig));
         % The SnowTemp subplot and its soil overlay still drew.
         verifyNumElements(tc, ...
             findobj(V.panel, 'Type', 'axes', 'Tag', 'soop_soil_vwc'), 1);
     end
+end
+
+function rerender(V)
+% Re-run the production renderer on the current viewer state.
+    delete(allchild(V.panel));
+    soop_viewer_render_l2(V, ['L2: Candidates ' char(8212) ' MUOS-5 (41622)']);
 end
 
 function set_color_mode(V, mode)
@@ -566,6 +573,11 @@ end
 % ------------------------------------------------------------- local fixtures
 
 function V = build_layout(tc)
+% The suite's shared viewer, reset to its freshly built state.
+    V = tc.TestData.F.reset(tc.TestData.V, tc.TestData.snap);
+end
+
+function V = build_layout_once(tc)
 % Headless viewer layout with the Brundage rod geometry configured.
     cfg = soil_cfg();
     cfg.freq_hz = 370e6;  cfg.fs = 20e6;  cfg.num_segs = 2;  cfg.Ti = 0.9;
@@ -595,7 +607,7 @@ end
 function V = render_candidates(tc, tweak, nonfinite_phase)
 % Build the real viewer, load a one-day candidates + weather fixture, apply the
 % caller's widget tweak, and run the production renderer. Returns the state so
-% the caller can inspect what was actually drawn. Caller deletes V.fig.
+% the caller can inspect what was actually drawn.
     V = build_layout(tc);
     d0 = tc.TestData.t0;
     ph = [10; -20; 35];

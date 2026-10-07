@@ -4,6 +4,15 @@ function tests = viewer_snowtemp_test
 end
 
 
+function setupOnce(tc)
+    % One viewer per suite; build_viewer resets it to this snapshot.
+    tc.TestData.F = viewer_test_fixture();
+    tc.TestData.V = build_viewer_once(minimal_cfg());
+    tc.addTeardown(@() tc.TestData.F.teardown(tc.TestData.V));
+    tc.TestData.snap = tc.TestData.F.snapshot(tc.TestData.V);
+end
+
+
 function test_dtc_field_masks_air_and_orders_top_to_bottom(tc)
 % Four top-to-bottom sensors span 30 cm; only the 25 cm snowpack is colored.
     U = soop_viewer_util();
@@ -133,8 +142,7 @@ function test_snowtemp_checkbox_follows_abovefreezing(tc)
 % The new checkbox is immediately right of AboveFreezing and only visible
 % on the four MUOS Candidates views, not L2: Sensor data.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
     verifyEqual(tc, V.cb_snowtemp.Text, 'SnowTemp');
     verifyEqual(tc, V.cb_snowtemp.Layout.Column, V.cb_abvfrz.Layout.Column + 1);
     V.CB.set_family_rows(V, true, false);
@@ -147,8 +155,7 @@ end
 function test_snowtemp_render_creates_linked_lower_axes(tc)
 % A valid DTC record draws a lower thermograph with the same time limits.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
     t = datetime(2026, 1, 1) + minutes(15 * (0:3)');
     V.CAND = table(t, "cap" + string((1:4)'), 20 * ones(4, 1), ...
         (10:10:40)', 'VariableNames', {'timestamp', 'base_name', 'snr_db', 'corr_41622'});
@@ -228,8 +235,7 @@ end
 function test_dtc_clim_spinner_defaults(tc)
 % The row ships at the documented defaults over the documented travel.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
 
     verifyEqual(tc, V.sp_dtc_lo.Value, V.DTC_CLIM_DEFAULT_C(1));
     verifyEqual(tc, V.sp_dtc_hi.Value, V.DTC_CLIM_DEFAULT_C(2));
@@ -242,8 +248,7 @@ function test_dtc_clim_row_visibility_and_gating(tc)
 % Visible with the candidates family, adjustable only while the thermograph it
 % scales is actually drawn.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
 
     verifyFalse(tc, logical(V.dtc_clim_row.Visible));
     V.cb_snowtemp.Value = false;
@@ -268,8 +273,7 @@ function test_dtc_clim_reaches_the_rendered_colorbar(tc)
 % since the continuous field and the Nearest bands share one color scale.
     % Continuous mode.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    c1 = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
     t = datetime(2026, 1, 1) + minutes(15 * (0:3)');
     V.CAND = table(t, "cap" + string((1:4)'), 20 * ones(4, 1), (10:10:40)', ...
         'VariableNames', {'timestamp', 'base_name', 'snr_db', 'corr_41622'});
@@ -282,8 +286,7 @@ function test_dtc_clim_reaches_the_rendered_colorbar(tc)
     verifyEqual(tc, tagged_dtc(tc, V).CLim, [-25 3], 'AbsTol', 1e-12);
 
     % Nearest mode shares the same scale.
-    V2 = nearest_fixture();
-    c2 = onCleanup(@() delete(V2.fig));
+    V2 = nearest_fixture(tc);
     V2.sp_dtc_lo.Value = -25;  V2.sp_dtc_hi.Value = 3;
     soop_viewer_render_l2(V2, 'L2: Candidates — MUOS-5 (41622)');
     verifyEqual(tc, tagged_dtc(tc, V2).CLim, [-25 3], 'AbsTol', 1e-12);
@@ -294,8 +297,7 @@ function test_dtc_clim_invalid_pair_falls_back_at_render(tc)
 % If anything sets an inverted pair behind the spinners' back, the render's own
 % re-check substitutes the defaults instead of letting clim() error out and
 % take the whole figure down.
-    V = nearest_fixture();
-    cleanup = onCleanup(@() delete(V.fig));
+    V = nearest_fixture(tc);
     V.sp_dtc_lo.Value = 5;
     V.sp_dtc_hi.Value = -5;      % set directly, bypassing on_dtc_clim
     soop_viewer_render_l2(V, 'L2: Candidates — MUOS-5 (41622)');
@@ -314,8 +316,7 @@ function test_dtc_clim_default_places_freezing_at_the_ramp_top(tc)
 % not of dtc_colormap(), which carries no anchor at 0 C. This pins the default
 % so the cue cannot drift silently; changing it is a deliberate edit here too.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
 
     def = V.DTC_CLIM_DEFAULT_C;
     verifyEqual(tc, def, [-12 1]);
@@ -548,8 +549,7 @@ function test_snowtemp_nearest_checkbox_contract(tc)
 % Placed under the AboveFreezing-Nearest group, candidate-only, and needs both
 % Daily capture nearest and SnowTemp before it can be used.
     cfg = minimal_cfg();
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
     verifyEqual(tc, V.cb_snowtemp_nearest.Text, 'SnowTemp - Nearest');
     verifyEqual(tc, V.snowtemp_nearest_row.Layout.Row, ...
                 V.abvfrz_nearest_width_row.Layout.Row + 1, ...
@@ -616,8 +616,7 @@ end
 function test_snowtemp_nearest_render_draws_one_band_per_capture(tc)
 % Nearest mode replaces the continuous field with one two-column surface per
 % kept capture, and keeps the continuous depth and ground context lines.
-    V = nearest_fixture();
-    cleanup = onCleanup(@() delete(V.fig));
+    V = nearest_fixture(tc);
     soop_viewer_render_l2(V, 'L2: Candidates — MUOS-5 (41622)');
     axD = thermograph_axes(tc, V);
     srf = findobj(axD, 'Type', 'surface');
@@ -648,9 +647,8 @@ end
 function test_snowtemp_continuous_mode_unchanged_and_pinned(tc)
 % With the modifier off the subplot is the continuous field: one surface whose
 % column count follows the weather records, with the documented color limits.
-    V = nearest_fixture();
+    V = nearest_fixture(tc);
     V.cb_snowtemp_nearest.Value = false;
-    cleanup = onCleanup(@() delete(V.fig));
     soop_viewer_render_l2(V, 'L2: Candidates — MUOS-5 (41622)');
     axD = thermograph_axes(tc, V);
     srf = findobj(axD, 'Type', 'surface');
@@ -675,8 +673,7 @@ end
 function test_snowtemp_nearest_empty_weather_table_reason(tc)
 % A typed but EMPTY weather table has the columns and still cannot supply a
 % profile — the stated reason must say so rather than blame the schema.
-    V = nearest_fixture();
-    cleanup = onCleanup(@() delete(V.fig));
+    V = nearest_fixture(tc);
     V.WX = V.WX([], :);                      % keeps variable names, no rows
     soop_viewer_render_l2(V, 'L2: Candidates — MUOS-5 (41622)');
     axD = thermograph_axes(tc, V);
@@ -693,8 +690,7 @@ end
 function test_snowtemp_nearest_fails_closed(tc)
 % Nearest mode never silently falls back to the continuous field: with no
 % observation inside the window it reports why and draws no temperature field.
-    V = nearest_fixture();
-    cleanup = onCleanup(@() delete(V.fig));
+    V = nearest_fixture(tc);
     % Push every weather record far away from the captures.
     V.WX.timestamp = V.WX.timestamp + days(30);
     soop_viewer_render_l2(V, 'L2: Candidates — MUOS-5 (41622)');
@@ -705,8 +701,7 @@ function test_snowtemp_nearest_fails_closed(tc)
     verifySubstring(tc, strjoin({txt.String}, ' '), 'SnowTemp unavailable');
 
     % Dropping the DTC column reports a schema reason rather than vanishing.
-    V2 = nearest_fixture();
-    c2 = onCleanup(@() delete(V2.fig));
+    V2 = nearest_fixture(tc);
     V2.WX.dtc_c = [];
     soop_viewer_render_l2(V2, 'L2: Candidates — MUOS-5 (41622)');
     axD2 = thermograph_axes(tc, V2);
@@ -719,8 +714,7 @@ function test_snowtemp_nearest_window_boundary_at_render(tc)
 % The 35-minute contract holds through the renderer, not just the helper.
     win = SoopViewerState.SNOWTEMP_NEAREST_WINDOW_MIN;
     for off = [win, win + 1]
-        V = nearest_fixture();
-        c = onCleanup(@() delete(V.fig));
+        V = nearest_fixture(tc);
         % Offset measured from the capture times, not added to the fixture's
         % existing 5 min lead.
         V.WX.timestamp = V.CAND.timestamp + minutes(off);
@@ -731,7 +725,6 @@ function test_snowtemp_nearest_window_boundary_at_render(tc)
         else
             verifyEmpty(tc, srf, sprintf('%d min must not match', off));
         end
-        clear c;
     end
 end
 
@@ -744,8 +737,7 @@ function test_snowtemp_nearest_matches_outside_displayed_range(tc)
     cfg.wx_dtc_sensor_spacing_cm = 10;
     cfg.wx_dtc_bottom_height_cm = -10;
     cfg.wx_dtc_order = 'top_to_bottom';
-    V = build_viewer(cfg);
-    cleanup = onCleanup(@() delete(V.fig));
+    V = build_viewer(tc, cfg);
     t_cap = datetime(2026, 1, 1, 6, 0, 0);   % daily filter's default target
     V.CAND = table(t_cap, "cap1", 20, 10, ...
         'VariableNames', {'timestamp', 'base_name', 'snr_db', 'corr_41622'});
@@ -769,8 +761,7 @@ end
 function test_snowtemp_nearest_run_median_uses_midpoint(tc)
 % Each band is centered on the daily run midpoint: two captures 06:00:00 /
 % 06:02:00 per day give a 06:01:00 center that matches no member timestamp.
-    V = nearest_fixture();
-    cleanup = onCleanup(@() delete(V.fig));
+    V = nearest_fixture(tc);
     T2 = V.CAND;
     T2.timestamp = T2.timestamp + minutes(2);
     T2.base_name = T2.base_name + "b";
@@ -787,14 +778,14 @@ end
 
 % --------------------------------------------------------------- fixtures
 
-function V = nearest_fixture()
+function V = nearest_fixture(tc)
 % Viewer with three daily-filtered one-capture runs, each within 35 min of a
 % renderable DTC profile, and the SnowTemp - Nearest modifier armed.
     cfg = minimal_cfg();
     cfg.wx_dtc_sensor_spacing_cm = 10;
     cfg.wx_dtc_bottom_height_cm = -10;
     cfg.wx_dtc_order = 'top_to_bottom';
-    V = build_viewer(cfg);
+    V = build_viewer(tc, cfg);
     % 06:00 matches the daily filter's default target time-of-day, so all
     % three runs lie within its 1 h window; a 1-capture minimum lets each
     % serve its day.
@@ -834,7 +825,14 @@ function cfg = minimal_cfg()
 end
 
 
-function V = build_viewer(cfg)
+function V = build_viewer(tc, cfg)
+% The suite's shared viewer, reset to its freshly built state, with cfg.
+    V = tc.TestData.F.reset(tc.TestData.V, tc.TestData.snap);
+    tc.TestData.F.set_cfg(V, tc.TestData.snap, cfg);
+end
+
+
+function V = build_viewer_once(cfg)
     V = SoopViewerState();
     V.cfg = cfg;  V.M = BrundageSoOp_fun();  V.Erfi = rfi_excise();
     V.npts = floor(cfg.fs * cfg.Ti);  V.n_want = V.npts * cfg.num_segs;

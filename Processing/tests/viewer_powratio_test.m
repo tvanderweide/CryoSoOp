@@ -15,10 +15,21 @@ function setupOnce(tc)
     tc.TestData.kind = 'L1: Reflected/direct power ratio';
     f = tc.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
     tc.TestData.dir = f.Folder;
+    % One viewer per suite; seeded_viewer resets it to this snapshot.
+    tc.TestData.F = viewer_test_fixture();
+    tc.TestData.V = build_viewer_once(tc);
+    tc.addTeardown(@() tc.TestData.F.teardown(tc.TestData.V));
+    tc.TestData.snap = tc.TestData.F.snapshot(tc.TestData.V);
 end
 
 
 function V = seeded_viewer(tc)
+% The suite's shared viewer, reset to its freshly built state.
+    V = tc.TestData.F.reset(tc.TestData.V, tc.TestData.snap);
+end
+
+
+function V = build_viewer_once(tc)
     % Real viewer state + layout (headless), mirroring viewer_wrscatter_test.
     cfg = struct('freq_hz', 370e6, 'fs', 20e6, 'num_segs', 2, 'Ti', 0.9, ...
                  'peak_lag', -0.575, 'T_load_K', 290, ...
@@ -131,7 +142,6 @@ function test_run_value_is_linear_median_of_ratios(tc)
     % {1, 10}: asymmetric, 7.4036 dB down and 2.5964 dB up.
     t = run_times(tc.TestData.t0 + hours(6), 2);
     V = pr_viewer(tc, pr_table(t, [1 100], [1 1000]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_runsd.Value = true;
     render(V, tc);
     h = series(V);
@@ -150,7 +160,6 @@ function test_odd_count_median_and_quartiles(tc)
     t = run_times(tc.TestData.t0 + hours(6), 5);
     r = [1 2 4 8 100];
     V = pr_viewer(tc, pr_table(t, ones(1, 5), r));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_runsd.Value = true;
     render(V, tc);
     h = series(V);
@@ -169,7 +178,6 @@ end
 function test_single_contributor_zero_spread(tc)
     t = run_times(tc.TestData.t0 + hours(6), 1);
     V = pr_viewer(tc, pr_table(t, 4, 2));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_runsd.Value = true;
     render(V, tc);
     h = series(V);
@@ -185,7 +193,6 @@ function test_min_captures_counts_valid_contributors(tc)
     p0 = [2, NaN, Inf, 0, -1, -2, 1, 1, 1, 1, 1, 1, 1, 1, 1];
     p1 = [1, 1,   1,   1, 1,  -4, NaN, Inf, 0, -1, NaN, NaN, NaN, NaN, NaN];
     V = pr_viewer(tc, pr_table(t, p0, p1));
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_minrun.Value = 10;
     render(V, tc);
     verify_message_only(tc, V, 'No run keeps >= 10 captures with usable full-band');
@@ -200,7 +207,6 @@ function test_invalid_run_does_not_contaminate_other(tc)
     tA = run_times(tc.TestData.t0 + hours(6), 3);
     tB = run_times(tc.TestData.t0 + hours(8), 3);
     V = pr_viewer(tc, pr_table([tA; tB], [NaN NaN NaN 1 1 1], [1 1 1 2 2 2]));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = series(V);
     verifyNumElements(tc, h, 1);
@@ -211,7 +217,6 @@ end
 function test_all_invalid_message(tc)
     t = run_times(tc.TestData.t0 + hours(6), 3);
     V = pr_viewer(tc, pr_table(t, [0 0 0], [1 1 1]));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verify_message_only(tc, V, 'No usable full-band channel powers');
 end
@@ -223,7 +228,6 @@ function test_band_selection(tc)
     % Full band reads pow_*_fd (ratio 2); MUOS reads pow_*_fd_muos (ratio 10).
     t = run_times(tc.TestData.t0 + hours(6), 2);
     V = pr_viewer(tc, pr_table(t, [1 1], [2 2]));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(2), 'AbsTol', 1e-9);
     verifySubstring(tc, main_ax(V).Title.String, 'full-band');
@@ -237,7 +241,6 @@ function test_full_band_needs_only_power_columns(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     T = table(t, [1; 1], [3; 3], 'VariableNames', {'timestamp', 'pow_ch0_fd', 'pow_ch1_fd'});
     V = pr_viewer(tc, T);
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(3), 'AbsTol', 1e-9);
 end
@@ -248,7 +251,6 @@ function test_missing_vs_all_nan_muos(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     T = pr_table(t, [1 1], [2 2], [], [NaN NaN], [NaN NaN]);
     V = pr_viewer(tc, T);
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_domain.Value = 'fd_muos';
     render(V, tc);
     verify_message_only(tc, V, 'No usable MUOS-band channel powers');
@@ -261,7 +263,6 @@ function test_missing_columns_message(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     T = removevars(pr_table(t, [1 1], [2 2]), {'pow_ch0_fd', 'pow_ch1_fd'});
     V = pr_viewer(tc, T);
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verify_message_only(tc, V, 'lacks pow_ch0_fd / pow_ch1_fd');
 end
@@ -281,7 +282,6 @@ function test_one_series_per_populated_hour(tc)
         p1 = [p1; k; k];                    %#ok<AGROW>
     end
     V = pr_viewer(tc, pr_table(t, ones(size(p1)), p1));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = series(V);
     verifyNumElements(tc, h, 2);
@@ -299,7 +299,6 @@ function test_midnight_wrap_keeps_date(tc)
     % A run starting 23:50 joins the 00:00 series at its own date.
     ts = tc.TestData.t0 + hours(23) + minutes(50);
     V = pr_viewer(tc, pr_table(run_times(ts, 2), [1 1], [2 2]));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     lg = findobj(V.fig, 'Type', 'legend');
     verifyEqual(tc, cellstr(lg.String), {'00:00'});
@@ -313,7 +312,6 @@ function test_filtered_first_capture_keeps_hour(tc)
     ts = tc.TestData.t0 + hours(1) + minutes(29) + seconds(50);
     t = run_times(ts, 5);
     V = pr_viewer(tc, pr_table(t, ones(5, 1), [9 1 1 1 1], [5 20 20 20 20]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_snrcut.Value = 10;
     render(V, tc);
     lg = findobj(V.fig, 'Type', 'legend');
@@ -332,7 +330,6 @@ function test_run_across_range_start(tc)
     t0 = tc.TestData.t0;
     t = t0 + seconds([-30 -20 -10 0 10])';
     V = pr_viewer(tc, pr_table(t, ones(5, 1), [9 9 9 1 4]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_runsd.Value = true;
     V.sp_minrun.Value = 3;
     render(V, tc);
@@ -369,7 +366,6 @@ function test_hour_checkboxes_select_series(tc)
     % Default: every box on -> 02:00, 03:00, 04:00. Unticking 04:00 drops
     % that series; unticking Off-schedule drops 03:00.
     V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     verifyEqual(tc, [V.cb_hrsel.UserData], 0:2:22);
     verifyTrue(tc, all([V.cb_hrsel.Value]) && V.cb_hrsel_off.Value);
     render(V, tc);
@@ -388,7 +384,6 @@ end
 
 function test_hour_selection_none_message(tc)
     V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     set([V.cb_hrsel, V.cb_hrsel_off], 'Value', false);
     set(hour_box(V, 6), 'Value', true);          % an hour with no runs
     render(V, tc);
@@ -401,7 +396,6 @@ function test_hour_selection_after_min_captures(tc)
     t0 = tc.TestData.t0;
     t = [run_times(t0 + hours(2), 2); run_times(t0 + hours(4), 3)];
     V = pr_viewer(tc, pr_table(t, ones(5, 1), [2 2 4 4 4]'));
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_minrun.Value = 3;
     set(hour_box(V, 4), 'Value', false);
     render(V, tc);
@@ -409,27 +403,28 @@ function test_hour_selection_after_min_captures(tc)
 end
 
 function test_all_none_buttons(tc)
+    % Each button sets every hour box and redraws the view itself.
     V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_plot.Value = tc.TestData.kind;
     V.CB.render_now(V);
     V.btn_hrsel_none.ButtonPushedFcn(V.btn_hrsel_none, []);
-    drawnow;
     verifyFalse(tc, any([V.cb_hrsel.Value]) || V.cb_hrsel_off.Value);
-    V.CB.render_now(V);
     verifySubstring(tc, msg_str(V), 'No runs at the selected run-start hours');
     V.btn_hrsel_all.ButtonPushedFcn(V.btn_hrsel_all, []);
-    drawnow;
     verifyTrue(tc, all([V.cb_hrsel.Value]) && V.cb_hrsel_off.Value);
-    V.CB.render_now(V);
     verifyNumElements(tc, series(V), 3);
 end
 
 function test_hour_block_row_visibility_and_height(tc)
     % The block (grid row 27) is visible and expanded only on the ratio
-    % view, and its selection persists after leaving and re-entering.
+    % view, and its selection persists after leaving and re-entering. The
+    % ratio-mode dropdown sits in the block's first row and defaults to Raw.
     V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
+    verifyEqual(tc, V.dd_prmode.Parent, V.hrsel_row);
+    verifyEqual(tc, V.dd_prmode.Layout.Row, 1);
+    verifyEqual(tc, char(V.dd_prmode.Value), 'raw');
+    verifyEqual(tc, V.dd_prmode.ItemsData, {'raw', 'gain', 'cal', 'all'});
+    verifyEqual(tc, numel(V.hrsel_row.RowHeight), 6);
     g = V.hrsel_row.Parent;
     r = V.hrsel_row.Layout.Row;
     V.dd_plot.Value = tc.TestData.kind;
@@ -456,7 +451,6 @@ function test_snr_cutoff_before_median(tc)
     % {1, 4}: the median moves from 4 to 2.5.
     t = run_times(tc.TestData.t0 + hours(6), 3);
     V = pr_viewer(tc, pr_table(t, [1 1 1], [1 4 9], [20 20 5]));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(4), 'AbsTol', 1e-9);
     V.sp_snrcut.Value = 10;
@@ -471,7 +465,6 @@ function test_relative_snr_and_overflow_order(tc)
     % overflow box off the reference is 60 and only cap_1 remains -> 12.04 dB.
     t = run_times(tc.TestData.t0 + hours(6), 4);
     V = pr_viewer(tc, pr_table(t, [1 1 1 1], [16 1 1 9], [60 40 40 34]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.OVF = "cap_1";  V.OVF_ok = true;  V.cb_ovf.Value = true;
     V.cb_snrrel.Value = true;  V.sp_snrrel_db.Value = 5;
     V.dd_snrrel_ref.Value = 'max';
@@ -489,7 +482,6 @@ function test_unusable_snr_schema(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     T = removevars(pr_table(t, [1 1], [1 3]), 'snr_db');
     V = pr_viewer(tc, T);
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_snrrel.Value = true;  V.sp_snrcut.Value = 10;
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(2), 'AbsTol', 1e-9);
@@ -500,7 +492,6 @@ function test_filtered_bridge_keeps_run_identity(tc)
     % leaves one 2-capture run, not two 1-capture runs.
     t = tc.TestData.t0 + hours(6) + minutes([0 20 40])';
     V = pr_viewer(tc, pr_table(t, [1 1 1], [2 9 2], [20 5 20]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_minrun.Value = 2;  V.sp_snrcut.Value = 10;
     render(V, tc);
     h = series(V);
@@ -517,7 +508,6 @@ function test_weather_panels_shading_and_style(tc)
     % scale the series with and without error bars.
     t = [run_times(tc.TestData.t0 + hours(6), 2); run_times(tc.TestData.t0 + hours(8), 2)];
     V = pr_viewer(tc, pr_table(t, ones(4, 1), [1 2 3 4]'));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dp2.Value = tc.TestData.t0;
     V.WX = wx_day(tc);
     V.cb_depth.Value = true;  V.cb_swe.Value = true;
@@ -560,11 +550,13 @@ function click(lg, peer)
     lg.ItemHitFcn(lg, struct('Peer', peer));
 end
 
-function test_legend_toggle_after_restyle(tc)
+function test_legend_toggle_and_restyle(tc)
     % After render_now the legend lists styled proxies; clicking an entry
     % hides the real series and dims the proxy; a redraw shows it again.
+    % A hidden hour then survives repeated legend restyles without a redraw:
+    % the proxy count stays one per entry, the dimmed entry still targets the
+    % hidden series, and clicking the rebuilt entry shows it again.
     V = two_hour_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     for sd_on = [false true]
         V.cb_runsd.Value = sd_on;
         V.CB.render_now(V);
@@ -581,18 +573,7 @@ function test_legend_toggle_after_restyle(tc)
         click(lg, peers(2));
         V.CB.render_now(V);
         verifyTrue(tc, all(strcmp({series(V).Visible}, 'on')));
-    end
-end
 
-function test_legend_restyle_after_click(tc)
-    % A hidden hour survives repeated legend restyles without a redraw: the
-    % proxy count stays one per entry, the dimmed entry still targets the
-    % hidden series, and clicking the rebuilt entry shows it again.
-    V = two_hour_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
-    for sd_on = [false true]
-        V.cb_runsd.Value = sd_on;
-        V.CB.render_now(V);
         h = series(V);
         lg = findobj(V.fig, 'Type', 'legend');
         click(lg, lg.PlotChildren(1));
@@ -620,7 +601,6 @@ function test_legend_columns_survive_restyle(tc)
         t = [t; run_times(tc.TestData.t0 + hours(2 * k), 2)];   %#ok<AGROW>
     end
     V = pr_viewer(tc, pr_table(t, ones(12, 1), 2 * ones(12, 1)));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dp2.Value = tc.TestData.t0;
     V.dd_plot.Value = tc.TestData.kind;
     V.CB.render_now(V);
@@ -635,7 +615,6 @@ function test_legend_toggle_with_shading(tc)
     % With snowfall shading the legend keeps the real series (not line-like);
     % an hour entry toggles its series, a shading entry does nothing.
     V = two_hour_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.WX = wx_day(tc);
     V.cb_wetsnow.Value = true;
     V.CB.render_now(V);
@@ -660,7 +639,6 @@ function test_render_now_rows_and_entry(tc)
     % rows hidden; weather boxes reset and Pt x 1 on entry, kept on refresh.
     t = run_times(tc.TestData.t0 + hours(6), 2);
     V = pr_viewer(tc, pr_table(t, [1 1], [2 2]));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_depth.Value = true;  V.cb_wind.Value = true;  V.sp_ptsz.Value = 3;
     V.dd_plot.Value = tc.TestData.kind;
     V.CB.render_now(V);
@@ -684,7 +662,6 @@ end
 
 function test_domain_pinned_every_render(tc)
     V = two_hour_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     for dm = {'sinc', 'compare'}
         V.dd_domain.Value = dm{1};
         V.CB.render_now(V);
@@ -702,7 +679,6 @@ function test_view_transitions(tc)
     % color boxes checked: no colorbar on the ratio view; the std box shows
     % only on the ratio view; entry Pt x is 1 (ratio) / 3 (phase scatter).
     V = two_hour_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_plot.Value = 'L2: Candidates — MUOS-5 (41622)';
     V.CB.render_now(V);
     verifyFalse(tc, logical(V.cb_runsd.Visible));
@@ -732,7 +708,6 @@ end
 function test_render_now_missing_columns(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     V = pr_viewer(tc, table(t, [20; 20], 'VariableNames', {'timestamp', 'snr_db'}));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_plot.Value = tc.TestData.kind;
     V.CB.render_now(V);
     verify_message_only(tc, V, 'lacks pow_ch0_fd / pow_ch1_fd');
@@ -743,7 +718,6 @@ end
 
 function test_catalog_entry(tc)
     V = seeded_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     names = {V.PLOT_INFO.name};
     i = find(strcmp(names, tc.TestData.kind));
     verifyNumElements(tc, i, 1);
@@ -849,7 +823,6 @@ function test_cal_value_and_legacy_own_run_join(tc)
     CAL = [cal_rows(tc6, "legacy-flat", [4 1 1.5 1; 4 1 2.5 1]); ...
            cal_rows(tc.TestData.t0 + hours(8), "legacy-flat", [4 1 9 1])];
     V = cal_viewer(tc, T, CAL, 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = cal_series(V);
     verifyNumElements(tc, h, 1);
@@ -867,7 +840,6 @@ function test_cal_keyed_exact_session_only(tc)
     CAL = [cal_rows(tc.TestData.t0 + hours(6) + minutes(20), "20260101/060000", [4 1 2 1]); ...
            cal_rows(tc.TestData.t0 + hours(6) + minutes(1),  "20260101/060100", [1 1 9 9])];
     V = cal_viewer(tc, T, CAL, 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, cal_series(V).YData, 10 * log10(2.5), 'AbsTol', 1e-9);
     V.CAL = CAL(2, :);
@@ -884,11 +856,9 @@ function test_cal_unknown_and_missing_sessions_uncalibrated(tc)
         V = cal_viewer(tc, cal_l1(t, [10 10], [6 6], sid), CAL, 'cal');
         render(V, tc);
         verify_message_only(tc, V, 'No captures with a usable full-band calibration');
-        delete(V.fig);
     end
     T = removevars(cal_l1(t, [10 10], [6 6], "legacy-flat"), 'session_id');
     V = cal_viewer(tc, T, CAL, 'all');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(0.6), 'AbsTol', 1e-9);
     verifyNotEmpty(tc, findobj(cal_ax(V), 'Tag', 'pr_panelmsg'));
@@ -903,7 +873,6 @@ function test_cal_rejects_overflow_and_invalid_rows(tc)
     vals = [4 1 2 1; 4 1 50 1; 4 1 0 1; 4 1 -1 1; 4 1 2 -1; 0 1 2 1; 4 NaN 2 1];
     ovf  = [0; 1; 0; 0; 0; 0; 0];
     V = cal_viewer(tc, T, cal_rows(tt, "legacy-flat", vals, ovf), 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, cal_series(V).YData, 10 * log10(2.5), 'AbsTol', 1e-9);
     verifySubstring(tc, note_str(cal_ax(V)), '6 calibration pair(s) rejected');
@@ -916,7 +885,6 @@ function test_cal_direct_snr_guard(tc)
     T = cal_l1(starts, [2 3 4 10], [6 6 6 6], "legacy-flat");
     CAL = cal_rows(starts + minutes(1), "legacy-flat", [4 1 2 1]);
     V = cal_viewer(tc, T, CAL, 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = cal_series(V);
     x = [h.XData];  y = [h.YData];
@@ -931,7 +899,6 @@ function test_cal_negative_reflected_excess_retained(tc)
     t = run_times(tc.TestData.t0 + hours(6), 3);
     T = cal_l1(t, [10 10 10], [0.5 6 11], "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_minrun.Value = 3;
     render(V, tc);
     verifyEqual(tc, cal_series(V).YData, 10 * log10(2.5), 'AbsTol', 1e-9);
@@ -945,7 +912,6 @@ function test_cal_nonpositive_median_hidden_with_note(tc)
     T = cal_l1([tA; tB], 10 * ones(6, 1), [0.5 0.5 6 6 6 6], "legacy-flat");
     CAL = cal_rows([tA(1); tB(1)] - minutes(1), "legacy-flat", [4 1 2 1]);
     V = cal_viewer(tc, T, CAL, 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = cal_series(V);
     y = [h.YData];
@@ -964,7 +930,6 @@ function test_cal_clipped_lower_quartile_marked(tc)
     t = run_times(tc.TestData.t0 + hours(6), 5);
     T = cal_l1(t, 10 * ones(5, 1), [-9 -1.5 6 11 11], "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_runsd.Value = true;
     render(V, tc);
     ax = cal_ax(V);
@@ -985,7 +950,6 @@ function test_cal_band_selection(tc)
     CAL = cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]);
     CAL.P_RN_fd_muos(:) = 3;    % MUOS: ((6-3)/1)/((10-2)/4) = 1.5
     V = cal_viewer(tc, T, CAL, 'cal');
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_domain.Value = 'fd_muos';
     render(V, tc);
     verifyEqual(tc, cal_series(V).YData, 10 * log10(1.5), 'AbsTol', 1e-9);
@@ -1002,25 +966,21 @@ function test_cal_missing_columns_and_manifests(tc)
         V = cal_viewer(tc, T, removevars(CAL, f{1}), 'cal');
         render(V, tc);
         verify_message_only(tc, V, 'Re-run compute_calib');
-        delete(V.fig);
     end
     % Empty calib table.
     V = cal_viewer(tc, T, table(), 'cal');
     render(V, tc);
     verify_message_only(tc, V, 'Re-run compute_calib');
-    delete(V.fig);
     % No calib manifest.
     V = cal_viewer(tc, T, CAL, 'cal');
     delete(fullfile(V.cfg.out_dir, O.CALIB_NAME));
     render(V, tc);
     verify_message_only(tc, V, O.CALIB_NAME);
-    delete(V.fig);
     % No L1 manifest -> drawn with an "unverified" note.
     V = cal_viewer(tc, T, CAL, 'cal', false);
     render(V, tc);
     verifyEqual(tc, cal_series(V).YData, 10 * log10(2.5), 'AbsTol', 1e-9);
     verifySubstring(tc, note_str(cal_ax(V)), 'provenance unverified');
-    delete(V.fig);
     % Operator mismatch (different MUOS bands) -> unavailable, raw kept in Both.
     V = cal_viewer(tc, T, CAL, 'all');
     cfg2 = V.cfg;  cfg2.muos_bands = 1e6 * [369 371];
@@ -1028,13 +988,11 @@ function test_cal_missing_columns_and_manifests(tc)
     render(V, tc);
     verifyEqual(tc, series(V).YData, 10 * log10(0.6), 'AbsTol', 1e-9);
     verifySubstring(tc, findobj(cal_ax(V), 'Tag', 'pr_panelmsg').String, 'muos_bands');
-    delete(V.fig);
     % Gated L1 -> unavailable.
     V = cal_viewer(tc, T, CAL, 'cal');
     cfg3 = V.cfg;  cfg3.gating_toggle = true;  cfg3.gating_mode = 'quiet';
     cfg3.gating_window_ms = 0.5;  cfg3.gating_transition_ms = 2;
     O.write(fullfile(V.cfg.out_dir, O.L1_NAME), O.build(cfg3, 'none', 'attested'));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verify_message_only(tc, V, 'time-domain gated');
 end
@@ -1046,7 +1004,6 @@ function test_all_panels_independent_minimum(tc)
     t = run_times(tc.TestData.t0 + hours(6), 3);
     T = cal_l1(t, [10 2 2], [6 6 6], "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'all');
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_minrun.Value = 2;
     V.dp2.Value = tc.TestData.t0;
     V.dd_plot.Value = tc.TestData.kind;
@@ -1079,7 +1036,6 @@ function test_all_with_weather_tiles(tc)
     t = run_times(tc.TestData.t0 + hours(6), 2);
     T = cal_l1(t, [10 10], [6 6], "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'all');
-    cleanup = onCleanup(@() delete(V.fig));
     V.WX = wx_day(tc);
     set([V.cb_depth, V.cb_swe, V.cb_airtc, V.cb_tempc], 'Value', false);
     V.cb_wind.Value = true;  V.cb_wetsnow.Value = true;
@@ -1092,22 +1048,6 @@ function test_all_with_weather_tiles(tc)
     verifyEqual(tc, axs(4).YLabel.String, 'Wind (m/s)');
 end
 
-function test_prmode_dropdown_in_hour_block(tc)
-    % The mode dropdown sits in the first row of the hour block, which is
-    % collapsed (height 0) on other views; it defaults to Raw.
-    V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
-    verifyEqual(tc, V.dd_prmode.Parent, V.hrsel_row);
-    verifyEqual(tc, V.dd_prmode.Layout.Row, 1);
-    verifyEqual(tc, char(V.dd_prmode.Value), 'raw');
-    verifyEqual(tc, numel(V.hrsel_row.RowHeight), 6);
-    g = V.hrsel_row.Parent;  r = V.hrsel_row.Layout.Row;
-    V.dd_plot.Value = 'L1: Within-run phase scatter';
-    V.CB.render_now(V);
-    verifyEqual(tc, g.RowHeight{r}, 0);
-end
-
-
 % ------------------------------------------------------------ gain-corrected
 
 function test_gain_corrected_value(tc)
@@ -1116,7 +1056,6 @@ function test_gain_corrected_value(tc)
     t = run_times(tc.TestData.t0 + hours(6), 3);
     T = cal_l1(t, [10 10 10], [6 6 6], "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'gain');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     h = gain_series(V);
     verifyNumElements(tc, h, 1);
@@ -1131,7 +1070,6 @@ function test_gain_corrected_ignores_dsnr_guard(tc)
     t = run_times(tc.TestData.t0 + hours(6), 1);
     T = cal_l1(t, 3, 6, "legacy-flat");
     V = cal_viewer(tc, T, cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]), 'all');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verifyEqual(tc, gain_series(V).YData, 10 * log10(8), 'AbsTol', 1e-9);
     verifyNotEmpty(tc, findobj(cal_ax(V), 'Tag', 'pr_panelmsg'));
@@ -1149,9 +1087,7 @@ function test_gain_corrected_needs_own_run_calibration(tc)
     verifyEqual(tc, series(V).YData, 10 * log10(0.6), 'AbsTol', 1e-9);
     verifySubstring(tc, findobj(gain_ax(V), 'Tag', 'pr_panelmsg').String, ...
                     'No captures with usable full-band channel powers and a usable calibration');
-    delete(V.fig);
     V = cal_viewer(tc, cal_l1(t, [10 10], [6 6], "legacy-flat"), removevars(CAL, 'GPL_Re_fd'), 'gain');
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     verify_message_only(tc, V, 'Gain-corrected: the calib product lacks');
 end
@@ -1162,18 +1098,10 @@ function test_gain_corrected_muos_band(tc)
     CAL = cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]);
     CAL.GPL_De_fd_muos(:) = 8;
     V = cal_viewer(tc, cal_l1(t, [10 10], [6 6], "legacy-flat"), CAL, 'gain');
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_domain.Value = 'fd_muos';
     render(V, tc);
     verifyEqual(tc, gain_series(V).YData, 10 * log10(4.8), 'AbsTol', 1e-9);
 end
-
-function test_prmode_items(tc)
-    V = pr_viewer(tc, sched_and_off_runs(tc));
-    cleanup = onCleanup(@() delete(V.fig));
-    verifyEqual(tc, V.dd_prmode.ItemsData, {'raw', 'gain', 'cal', 'all'});
-end
-
 
 
 % ------------------------------------------------------------ AboveFreezing
@@ -1236,7 +1164,6 @@ function test_abvfrz_bands_every_panel_and_snowfall_suppressed(tc)
     % temperature tile keeps its AirTC line and dashed 0 C reference.
     % Unchecking AboveFreezing restores the snowfall regions.
     V = abvfrz_viewer(tc, wx_day(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     V.WX.airtc_c(hours(V.WX.timestamp - tc.TestData.t0) >= 7.5 & ...
                  hours(V.WX.timestamp - tc.TestData.t0) <= 8.5) = 2;
     V.cb_depth.Value = true;  V.cb_wind.Value = true;
@@ -1271,7 +1198,6 @@ function test_abvfrz_rings_follow_warm_runs(tc)
     % color kept; Pt x 3 scales the ring with the series; Warm rings off
     % removes rings and key but keeps the band.
     V = abvfrz_viewer(tc, wx_warm_8(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     render(V, tc);
     [x, y] = ring_pts(main_ax(V));
     verifyEqual(tc, x, tc.TestData.t0 + hours(8));
@@ -1302,7 +1228,6 @@ function test_abvfrz_nearest_rules(tc)
     % equidistant warm (earlier) and cold (later) -> ring (earlier wins).
     t = tc.TestData.t0 + hours((6:2:16)');
     V = pr_viewer(tc, pr_table(t, ones(6, 1), 2 * ones(6, 1)));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dp2.Value = tc.TestData.t0;
     th  = minutes([370, 380, 515, 635, 725, 735, 840, 945, 975]);
     th(4) = th(4) + seconds(1);
@@ -1321,7 +1246,6 @@ function test_abvfrz_full_record_eligibility(tc)
     t = [run_times(tc.TestData.t0 + minutes(5), 2); ...
          run_times(tc.TestData.t0 + hours(6), 2)];
     V = pr_viewer(tc, pr_table(t, ones(4, 1), 2 * ones(4, 1)));
-    cleanup = onCleanup(@() delete(V.fig));
     V.dp2.Value = tc.TestData.t0;
     th = [(-2 : 0.25 : -0.25)'; -1/6; (0 : 0.25 : 26)'];
     air = nan(size(th));  air(th < -1/6 - 1e-9) = -3;  air(abs(th + 1/6) < 1e-9) = 3;
@@ -1347,7 +1271,6 @@ function test_abvfrz_sensor_selection_and_invalid_values(tc)
     th  = [th; 10 - 5/60; 10 + 20/60];
     air = [air; -3; NaN];  tmp = [tmp; NaN; 4];
     V = abvfrz_viewer(tc, wx_temps(tc, th, air, tmp));
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_airtc.Value = false;  V.cb_tempc.Value = true;
     render(V, tc);
     verifyEqual(tc, ring_pts(main_ax(V)), tc.TestData.t0 + hours([8; 10]));
@@ -1383,7 +1306,6 @@ function test_abvfrz_rings_follow_drawn_points(tc)
     % hours) or hiding the run by Min captures/run leaves no ring and no
     % key. With warm 08:00 runs on two days, the hour-08 layer holds both.
     V = abvfrz_viewer(tc, wx_warm_8(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     cb8 = V.cb_hrsel([V.cb_hrsel.UserData] == 8);
     cb8.Value = false;
     render(V, tc);
@@ -1419,7 +1341,6 @@ function test_abvfrz_all_mode_per_panel_rings(tc)
     CAL = [cal_rows(t(1) - minutes(1), "legacy-flat", [4 1 2 1]); ...
            cal_rows(t(3) - minutes(1), "legacy-flat", [4 1 2 1])];
     V = cal_viewer(tc, T, CAL, 'all');
-    cleanup = onCleanup(@() delete(V.fig));
     V.dp2.Value = tc.TestData.t0;
     V.WX = wx_warm_8(tc);
     V.cb_abvfrz.Value = true;  V.cb_airtc.Value = true;
@@ -1479,7 +1400,6 @@ function test_abvfrz_legend_toggle_hides_rings(tc)
                 V.U.apply_overrides(V);
             end
             verifyEqual(tc, nnz(startsWith(leg_strings(V), 'Warm run')), 1);
-            delete(V.fig);
         end
     end
 end
@@ -1491,7 +1411,6 @@ function test_abvfrz_controls(tc)
     % Warm rings needs a ticked sensor with data; unchecking AboveFreezing
     % restores snowfall shading. Phase scatter shows it; SNR series hides it.
     V = abvfrz_viewer(tc, table());
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_wetsnow.Value = true;
     V.dd_plot.Value = tc.TestData.kind;
     V.CB.render_now(V);
@@ -1539,7 +1458,6 @@ function test_abvfrz_warmring_row_placement(tc)
     % snowfall pair, which keeps two checkboxes; the row shows only on the
     % within-run views.
     V = abvfrz_viewer(tc, wx_warm_8(tc));
-    cleanup = onCleanup(@() delete(V.fig));
     verifyEqual(tc, V.warmring_row.Layout.Row, V.snowfall_row.Layout.Row + 1);
     verifyEqual(tc, V.wind_row.Layout.Row, V.warmring_row.Layout.Row + 1);
     verifyNumElements(tc, V.warmring_row.Children, 1);

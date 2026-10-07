@@ -13,10 +13,21 @@ function setupOnce(tc)
     tc.TestData.t0  = datetime(2026, 1, 1);
     f = tc.applyFixture(matlab.unittest.fixtures.TemporaryFolderFixture);
     tc.TestData.dir = f.Folder;
+    % One viewer per suite; seeded_viewer resets it to this snapshot.
+    tc.TestData.F = viewer_test_fixture();
+    tc.TestData.V = build_viewer_once(tc);
+    tc.addTeardown(@() tc.TestData.F.teardown(tc.TestData.V));
+    tc.TestData.snap = tc.TestData.F.snapshot(tc.TestData.V);
 end
 
 
 function V = seeded_viewer(tc)
+% The suite's shared viewer, reset to its freshly built state.
+    V = tc.TestData.F.reset(tc.TestData.V, tc.TestData.snap);
+end
+
+
+function V = build_viewer_once(tc)
     % Real viewer state + layout (headless), mirroring viewer_ovf_filter_test.
     cfg = struct('freq_hz', 370e6, 'fs', 20e6, 'num_segs', 2, 'Ti', 0.9, ...
                  'peak_lag', -0.575, 'T_load_K', 290, ...
@@ -146,7 +157,6 @@ function test_min_captures_hides_short_run(tc)
     % Default minimum (10) hides the 4-capture run;
     % minimum 1 plots all three runs.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_snrcut.Value = 0;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
     verifyNumElements(tc, run_ydata(V), 2);
@@ -159,7 +169,6 @@ function test_snr_cutoff_before_std(tc)
     % SNR cutoff 0 dB keeps run 1's two 90 deg / 5 dB captures (std > 0);
     % 10 dB drops them before the std, collapsing run 1 to 0 deg.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_snrcut.Value = 0;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
     sd = run_ydata(V);
@@ -174,7 +183,6 @@ function test_snr_color(tc)
     % Color-by-SNR draws a scatter whose CData is each run's median SNR of
     % the kept captures, with an SNR colorbar.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_snrcut.Value = 10;
     V.cb_snrcolor.Value = true;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
@@ -190,7 +198,6 @@ function test_hour_color(tc)
     % center (runs start 00:00 and 02:00), with a cyclic 0-24 color scale;
     % hour wins if both color boxes are set.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.sp_snrcut.Value = 10;
     V.cb_hourcolor.Value = true;
     V.cb_snrcolor.Value = true;
@@ -208,7 +215,6 @@ function test_weather_panels_and_shading(tc)
     % panel: four linked axes. Wet and cold shading each add one region
     % per axes and a legend entry on the top panel.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.WX = wx_day(tc);
     V.sp_snrcut.Value = 0;
     V.cb_depth.Value = true;  V.cb_swe.Value = true;
@@ -231,7 +237,6 @@ end
 function test_no_weather_single_panel(tc)
     % Weather boxes ticked with no weather table: one axes, no shading.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_depth.Value = true;  V.cb_wetsnow.Value = true;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
     axs = findobj(V.panel, 'Type', 'axes');
@@ -247,7 +252,6 @@ function test_render_now_rows_and_enable(tc)
     % SNR-cutoff and color rows; snowfall / wind Enable follows the weather
     % table. Another L1 view hides the view-specific rows.
     V = wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_depth.Value = true;  V.cb_wind.Value = true;  V.sp_ptsz.Value = 1;
     V.dd_plot.Value = 'L1: Within-run phase scatter';
     V.CB.render_now(V);
@@ -299,7 +303,6 @@ function test_relative_filter_drops_low_snr_capture(tc)
     t0 = tc.TestData.t0;
     t = [t0 + hours(6) + seconds(0:10:30), t0 + hours(8) + seconds(0:10:30)];
     V = seeded_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.L1 = l1_snr_runs(tc, t, [0 0 0 90 10 10 10 10], [20 20 20 10 20 20 20 20]);
     V.dp1.Value = t0;  V.dp2.Value = t0;
     V.dd_domain.Value = 'sinc';
@@ -321,7 +324,6 @@ function test_relative_reference_spans_range_boundary(tc)
     t0 = tc.TestData.t0;
     t = [t0 - seconds([20 10]), t0 + seconds([0 10 20])];
     V = seeded_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.L1 = l1_snr_runs(tc, t, [0 0 90 0 0], [50 50 44 46 46]);
     V.dp1.Value = t0;  V.dp2.Value = t0;
     V.dd_domain.Value = 'sinc';
@@ -341,7 +343,6 @@ function test_filtered_bridge_keeps_run_identity(tc)
     t0 = tc.TestData.t0;
     t = t0 + hours(6) + minutes([0 20 40]);
     V = seeded_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.L1 = l1_snr_runs(tc, t, [0 30 60], [20 5 20]);
     V.dp1.Value = t0;  V.dp2.Value = t0;
     V.dd_domain.Value = 'sinc';
@@ -388,7 +389,6 @@ function test_abvfrz_phase_scatter_bands_and_rings(tc)
     % orange band shades the scatter and temperature axes; Wet snowfall
     % ticked draws nothing; Pt x scales the ring once; rings off -> none.
     V = abvfrz_wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_wetsnow.Value = true;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
     [x, y, h] = wr_rings(V);
@@ -423,7 +423,6 @@ function test_abvfrz_phase_scatter_colorized_rings(tc)
     % Line on top, the scatter colors are unchanged, and Pt x 2 scales the
     % ring MarkerSize and the scatter SizeData once each.
     V = abvfrz_wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.cb_hourcolor.Value = true;
     V.sp_ptsz.Value = 2;
     soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
@@ -443,7 +442,6 @@ function test_abvfrz_phase_scatter_render_now_controls(tc)
     % show; with AboveFreezing checked Wet / Cold are disabled and Warm
     % rings needs a ticked sensor (the entry resets the temperature boxes).
     V = abvfrz_wr_viewer(tc);
-    cleanup = onCleanup(@() delete(V.fig));
     V.dd_plot.Value = 'L1: Within-run phase scatter';
     V.CB.render_now(V);
     verifyTrue(tc, logical(V.cb_abvfrz.Visible));
