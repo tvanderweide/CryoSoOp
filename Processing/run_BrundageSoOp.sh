@@ -1,10 +1,10 @@
 #!/bin/bash
-#SBATCH -J BrundageSoOp
+#SBATCH -J CryoSoOp
 #SBATCH -p cryogars
 #SBATCH -n 1
 #SBATCH -c 30
 #SBATCH -t 4-00:00:00
-#SBATCH -o /bsuscratch/thomasvanderweide/logs/BrundageSoOp_%j.out
+#SBATCH -o /bsuscratch/thomasvanderweide/logs/CryoSoOp_%j.out
 #SBATCH --mail-type=END,FAIL
 #SBATCH --mail-user=thomasvanderweide@boisestate.edu
 
@@ -22,14 +22,14 @@
 # Logging: one file per job at the -o path above. stderr merges into the same
 # file (no -e given), so MATLAB errors/warnings, module errors, and the
 # fprintf batch progress all land in the per-job log. Watch with:
-#   tail -f /bsuscratch/thomasvanderweide/logs/BrundageSoOp_<jobid>.out
+#   tail -f /bsuscratch/thomasvanderweide/logs/CryoSoOp_<jobid>.out
 
 echo "[$(date '+%F %T')] CryoSoOp job ${SLURM_JOB_ID} starting on $(hostname)"
 
 module load matlab/r2023b || { echo "[$(date '+%F %T')] FATAL: module load matlab/r2023b failed"; exit 1; }
 
-# TODO: confirm Borah deploy path once the cryosoop B210 season is provisioned
-cd /bsuhome/thomasvanderweide/Documents/BrundageSoOp/Processing || { echo "[$(date '+%F %T')] FATAL: cd to script dir failed"; exit 1; }
+# Borah deploy path of this Processing tree.
+cd /bsuhome/thomasvanderweide/Documents/CryoSoOp/Processing || { echo "[$(date '+%F %T')] FATAL: cd to script dir failed"; exit 1; }
 
 echo "[$(date '+%F %T')] launching matlab -batch CryoSoOp"
 matlab -batch "CryoSoOp"

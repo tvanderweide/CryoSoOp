@@ -2,7 +2,7 @@ function cfg = gating_apply_config(cfg, site)
 % Apply the site_config "gating" block to cfg, or clear gating when it is off.
 %
 % The gating fields are REMOVED first, then reassigned only when the block
-% enables gating. BrundageSoOp is a script and reuses the base workspace, so a
+% enables gating. CryoSoOp is a script and reuses the base workspace, so a
 % previous run's cfg survives into the next one; assigning only in the enabled
 % branch would let a stale cfg.gating_toggle keep gating data after the
 % operator sets "gating"."toggle": false.

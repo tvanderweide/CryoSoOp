@@ -1,0 +1,66 @@
+{
+  "about": "Per-site / per-machine settings for the Processing pipeline. THE ONE FILE to edit when deploying at a new site (see README.md 'Deploying at a new site'). Read by CryoSoOp.m (jsondecode) and tools/make_muos_elevation.py; field rationale in docs/config-reference.md. Science parameters stay in CryoSoOp.m.",
+  "site": {
+    "name": "Brundage",
+    "lat": 44.99908744,
+    "lon": -116.133436,
+    "alt_m": 2247.113,
+    "tower_h_m": 6.096,
+    "capture_tz": "UTC",
+    "ant_gain_direct_dbi": 4.1,
+    "ant_gain_reflected_dbi": 4.1,
+    "ant_pol_direct": "RHCP",
+    "ant_pol_reflected": "LHCP",
+    "ant_az_mag_deg": 159,
+    "ant_el_direct_deg": 38,
+    "ant_tilt_reflected_deg": 38
+  },
+  "sdr": {
+    "fs": 20e6,
+    "freq_hz": 370e6,
+    "Ti": 0.9,
+    "num_segs": 2,
+    "peak_lag": -0.575,
+    "lag_half_win": 2500,
+    "T_load_K": 303
+  },
+  "season": {
+    "start": "2026-08-13",
+    "end": "2026-08-25",
+    "norad": 41622,
+    "candidate_norads": [38093, 41622]
+  },
+  "paths": {
+    "hpc": {
+      "data_dir": "/bsuscratch/thomasvanderweide/BrundageSoOp/Data/",
+      "input_dir": "/bsuscratch/thomasvanderweide/BrundageSoOp/Static",
+      "out_dir": "/bsuscratch/thomasvanderweide/BrundageSoOp/2026-07-17/",
+      "matlab_jobs": "/bsuscratch/thomasvanderweide/BrundageSoOp/matlab_jobs"
+    },
+    "local": {
+      "data_dir": "S:\\2026_BrundageSoOp\\SummerUpdate\\",
+      "input_dir": "C:\\Users\\thomasvanderweide\\Documents\\Data\\BrundageSoOp\\Static_SummerUpdate",
+      "out_dir": "C:\\Users\\thomasvanderweide\\Documents\\Data\\BrundageSoOp\\SummerUpdate\\"
+    }
+  },
+  "weather": {
+    "wx_dat": "C:\\Users\\thomasvanderweide\\Documents\\Projects\\CryoSoOp\\Background\\20260608_Brundage_15Min.dat",
+    "wx_tz": "Etc/GMT+7",
+    "wx_temp_cols": ["AirTC_Avg", "Temp_C_Avg"],
+    "wx_depth_cols": ["SnoDAR_distance_Avg", "SnoDAR_snow_depth_Avg"],
+    "wx_swe_cols": ["SS_SWE_Avg", "SS_SWE_ErrCode_Avg"],
+    "wx_dtc_cols": "DTC_Avg(%d)",
+    "wx_dtc_sensor_spacing_cm": 10.16,
+    "wx_dtc_bottom_height_cm": -25.4,
+    "wx_dtc_order": "top_to_bottom",
+    "wx_soil_vwc_cols": "SoilVUE_VWC_%dcm_Avg",
+    "wx_soil_rod_cm": [60, 75, 100],
+    "wx_soil_surface_rod_cm": 55
+  },
+  "gating": {
+    "toggle": false,
+    "mode": "quiet",
+    "window_ms": 0.5,
+    "transition_ms": 2.0
+  }
+}

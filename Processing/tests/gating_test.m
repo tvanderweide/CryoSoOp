@@ -1,6 +1,6 @@
 function tests = gating_test
 % Unit tests for time-domain RFI gating: gating_mode_check validation,
-% get_gating_masks mask geometry, and the BrundageSoOp.m gating enable guard.
+% get_gating_masks mask geometry, and the CryoSoOp.m gating enable guard.
 % Run: matlab -batch "soop_setup_paths; addpath('tests'); runtests('gating_test')"
     tests = functiontests(localfunctions);
 end
@@ -98,7 +98,7 @@ function test_mask_length_matches_input(tc)
     end
 end
 
-%% gating_apply_config — the production cfg path used by BrundageSoOp.m
+%% gating_apply_config — the production cfg path used by CryoSoOp.m
 
 function gated = is_gated(cfg)
     gated = isfield(cfg, 'gating_toggle') && cfg.gating_toggle;

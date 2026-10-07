@@ -77,6 +77,10 @@ function set_family_rows(V, is_cand, is_candidate_plot)
     on = matlab.lang.OnOffSwitchState(is_cand);
     set([S.cb_depth, S.cb_swe, S.cb_airtc, S.cb_tempc, S.cb_abvfrz], ...
         'Visible', on);
+    % AboveFreezing is always enabled on the candidates family; the
+    % within-run views gate it on temperature data (render_now), so restore
+    % it on every candidates render.
+    if is_cand, S.cb_abvfrz.Enable = 'on'; end
     S.cb_snowtemp.Visible = matlab.lang.OnOffSwitchState(is_candidate_plot);
     set([S.tod_row, S.phline_row, S.snrcut_row, S.snrrel_row, S.ovf_row, ...
          S.theory_row, S.fringe_row, S.hour_row, S.snrcolor_row, ...
@@ -388,11 +392,16 @@ function render_now(V)
         S.ov_title = '';  S.ov_xlabel = '';  S.ov_ylabel = '';
         S.ov_plot_kind = kind;
         S.ef_title.Value = '';  S.ef_xlabel.Value = '';  S.ef_ylabel.Value = '';
-        % Within-run scatter opens with no weather panels and enlarged run
-        % points; the user's choices then persist until the view changes.
-        if strcmp(kind, 'L1: Within-run phase scatter')
+        % The within-run views open with no weather panels; the phase
+        % scatter enlarges its run points, the power-ratio view keeps x1
+        % markers. The user's choices then persist until the view changes.
+        if V.U.is_wr_kind(kind)
             set([S.cb_depth, S.cb_swe, S.cb_airtc, S.cb_tempc, S.cb_wind], 'Value', false);
-            S.sp_ptsz.Value = S.WRSCATTER_PT_SCALE;
+            if strcmp(kind, 'L1: Within-run phase scatter')
+                S.sp_ptsz.Value = S.WRSCATTER_PT_SCALE;
+            else
+                S.sp_ptsz.Value = 1;
+            end
         end
     end
 
@@ -488,9 +497,10 @@ function render_now(V)
     is_elev = strcmp(kind, 'L2: Satellite elevation');
     S.hour_row.Visible = matlab.lang.OnOffSwitchState(is_cand || is_elev);
 
-    % Line x / Pt x spinners also serve the within-run scatter: Pt x scales
-    % the run points, Line x the weather-panel lines.
-    is_wrscatter = strcmp(kind, 'L1: Within-run phase scatter');
+    % Line x / Pt x spinners also serve the within-run views: Pt x scales
+    % the run points, Line x the weather-panel (and power-ratio) lines.
+    is_wrscatter = V.U.is_wr_kind(kind);
+    is_powratio  = strcmp(kind, 'L1: Reflected/direct power ratio');
     S.style_row.Visible = matlab.lang.OnOffSwitchState(is_cand || is_wrscatter);
 
     if is_cand
@@ -536,12 +546,13 @@ function render_now(V)
             'in the title). ' ovf_src_note(S, ovf_ok, 'candidate')];
     end
 
-    % The within-run scatter shares the overflow checkbox, SNR cutoff,
+    % The within-run views share the overflow checkbox, SNR cutoff,
     % color-by-SNR and the depth / SWE / temperature weather toggles with
-    % the candidates family, plus its own minimum-captures, snowfall-shading
-    % and wind rows. Flagged captures (same find_overflows list, matched on
-    % the L1 base_name column) are dropped before each run's circular std.
-    set([S.snowfall_row, S.wind_row], 'Visible', ...
+    % the candidates family, plus AboveFreezing and their own minimum-captures,
+    % snowfall-shading, warm-ring and wind rows. Flagged captures (same
+    % find_overflows list, matched on the L1 base_name column) are dropped
+    % before each run's statistic.
+    set([S.snowfall_row, S.warmring_row, S.wind_row], 'Visible', ...
         matlab.lang.OnOffSwitchState(is_wrscatter));
     S.minrun_row.Visible = matlab.lang.OnOffSwitchState(is_wrscatter || is_cand);
     if is_wrscatter
@@ -555,18 +566,45 @@ function render_now(V)
         S.cb_snrcolor.Enable = matlab.lang.OnOffSwitchState(snr_ok);
         set([S.cb_snrrel, S.sp_snrrel_db, S.dd_snrrel_ref], 'Enable', ...
             matlab.lang.OnOffSwitchState(snr_ok));
+        % AboveFreezing needs some finite station temperature. Its checked
+        % value takes priority over snowfall shading (the renderer applies
+        % the same predicate), and Warm rings needs a ticked sensor with
+        % data (abvfrz_sensors, shared with the renderer).
+        S.cb_abvfrz.Visible = 'on';
+        S.cb_abvfrz.Enable = matlab.lang.OnOffSwitchState( ...
+            any(V.U.abvfrz_sensors(S.WX, [true true])));
+        frz_sel = V.U.abvfrz_sensors(S.WX, [S.cb_airtc.Value, S.cb_tempc.Value]);
+        S.cb_warmring.Enable = matlab.lang.OnOffSwitchState( ...
+            S.cb_abvfrz.Value && any(frz_sel));
         % Snowfall shading reads AirTC, SWE and snow depth.
         wx_ok = V.U.snowfall_usable(S.WX);
         set([S.cb_wetsnow, S.cb_coldsnow], 'Enable', ...
-            matlab.lang.OnOffSwitchState(wx_ok));
+            matlab.lang.OnOffSwitchState(wx_ok && ~S.cb_abvfrz.Value));
         S.cb_wind.Enable = matlab.lang.OnOffSwitchState( ...
             ~isempty(S.WX) && ismember('wind_ms', S.WX.Properties.VariableNames) && ...
             any(isfinite(S.WX.wind_ms)));
         ovf_ok = V.U.ovf_usable(S.L1, S.OVF_ok);
         S.cb_ovf.Enable = matlab.lang.OnOffSwitchState(ovf_ok);
         S.cb_ovf.Tooltip = ['Drop overflow-flagged captures (find_overflows ' ...
-            'list) before each run''s circular std is computed. ' ...
+            'list) before each run''s statistic is computed. ' ...
             ovf_src_note(S, ovf_ok, 'L1')];
+    end
+    % The power-ratio view colors its series by run hour, so the point-color
+    % rows are hidden there; it adds the IQR checkbox and the ratio-mode +
+    % run-hour block (zero row height on every other view). Its channel
+    % powers exist only as full-band and MUOS-band sums, so Time (sinc) and
+    % Compare all snap to the full band (visible pinning, every render).
+    S.cb_runsd.Visible = matlab.lang.OnOffSwitchState(is_powratio);
+    S.hrsel_row.Visible = matlab.lang.OnOffSwitchState(is_powratio);
+    ig = S.hrsel_row.Parent;
+    rh = ig.RowHeight;
+    rh{S.hrsel_row.Layout.Row} = is_powratio * S.POWRATIO_HRSEL_PX;
+    ig.RowHeight = rh;
+    if is_powratio
+        set([S.hour_row, S.snrcolor_row], 'Visible', 'off');
+        if any(strcmp(V.U.domain_mode(V), {'sinc', 'compare'}))
+            S.dd_domain.Value = 'fd';
+        end
     end
 
     % Expand the RFI control row for both season RFI views. The interactive

@@ -40,7 +40,7 @@ MUOS = {
     41622: "MUOS-5",
 }
 
-# CLI defaults come from ../site_config.json (shared with BrundageSoOp.m so the
+# CLI defaults come from ../site_config.json (shared with CryoSoOp.m so the
 # site coordinates and season dates cannot drift apart); the hardcoded fallbacks
 # keep the script runnable standalone if the JSON is missing.
 _SITE_JSON = Path(__file__).resolve().parent.parent / "site_config.json"

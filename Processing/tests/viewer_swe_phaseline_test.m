@@ -786,7 +786,7 @@ end
 
 function test_site_configs_parse(tc)
     % Both shipped site configs parse and carry the weather column keys; the
-    % BrundageSoOp.m guard expression maps null -> unset (loader defaults).
+    % CryoSoOp.m guard expression maps null -> unset (loader defaults).
     root = fileparts(which('soop_setup_paths'));
     for f = {'site_config.json', 'site_config_CSSL.json'}
         site = jsondecode(fileread(fullfile(root, f{1})));
@@ -1114,14 +1114,17 @@ function test_style_layout_and_gating(tc)
     verifyEqual(tc, V.sp_ptsz.Step, 0.25);
     verifyEqual(tc, V.sp_abvfrz_nearest_linew.Step, 0.5);
 
-    % Placement: directly under the legend row; grid has 30 x 28 px control
-    % rows before the two 56 px sub-grid rows.
+    % Placement: directly under the legend row; grid has 32 control rows
+    % (28 px, except the 0 px power-ratio hour block at row 28, which only
+    % that view expands) before the two 56 px sub-grid rows.
     g = V.style_row.Parent;
     verifyEqual(tc, V.style_row.Layout.Row, ...
                 V.dd_legend.Parent.Layout.Row + 1);
-    verifyNumElements(tc, g.RowHeight, 40);
-    verifyEqual(tc, [g.RowHeight{1:30}], repmat(28, 1, 30));
-    verifyEqual(tc, [g.RowHeight{31:32}], [56 56]);
+    verifyNumElements(tc, g.RowHeight, 42);
+    verifyEqual(tc, [g.RowHeight{[1:27, 29:32]}], repmat(28, 1, 31));
+    verifyEqual(tc, g.RowHeight{28}, 0);
+    verifyEqual(tc, V.hrsel_row.Layout.Row, 28);
+    verifyEqual(tc, [g.RowHeight{33:34}], [56 56]);
 
     % The AboveFreezing - Nearest modifier is directly under Daily capture
     % nearest. It appears only for the four MUOS Candidates plots and is

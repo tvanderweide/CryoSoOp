@@ -1,18 +1,18 @@
 # Config reference
 
-Every field lives on a single `cfg` struct built once in `BrundageSoOp.m` and
+Every field lives on a single `cfg` struct built once in `CryoSoOp.m` and
 passed to `soop_run_pipeline` and, from there, to each stage. This page is the
 full explanation for every field that only gets a one-line comment at its
 point of assignment in the entry script.
 
 Site-, machine-, and season-specific values (paths, site geometry, antenna
 gains/pols, `capture_tz`, weather file, confirmed satellite) and the SDR /
-correlation constants (`sdr` block) are not literals in `BrundageSoOp.m`:
+correlation constants (`sdr` block) are not literals in `CryoSoOp.m`:
 they are read from `Processing/site_config.json` and copied onto `cfg` — edit
 the JSON, not the script, when they change (see the README's "Deploying at a
 new site"). The values documented below are the shipped Brundage entries.
 The remaining science parameters (RFI tuning, sigma0 estimator knobs,
-chain-phase reference, thresholds) stay as assignments in `BrundageSoOp.m`.
+chain-phase reference, thresholds) stay as assignments in `CryoSoOp.m`.
 
 ## cfg fields
 
@@ -29,7 +29,7 @@ chain-phase reference, thresholds) stay as assignments in `BrundageSoOp.m`.
 ### Signal-processing constants
 
 Values live in `site_config.json`'s `sdr` block (per-deployment instance);
-`BrundageSoOp.m` maps them onto the `cfg` fields below. The "Default" column
+`CryoSoOp.m` maps them onto the `cfg` fields below. The "Default" column
 shows the Brundage settings.
 
 | Field | Default | Notes |
@@ -73,7 +73,7 @@ the specular point sits inside the ellipse-center offset `R`).
 Antenna gain/pol fields are deployment hardware, REQUIRED in
 `site_config.json`'s `site.*` block (see the README's "Deploying at a new
 site"). The `sigma0_*` fields are science parameters that stay in
-`BrundageSoOp.m`.
+`CryoSoOp.m`.
 
 | Field | Default | Notes |
 |---|---|---|
@@ -123,7 +123,7 @@ diagnostics of the two effects rather than corrections.
 ### Time-domain RFI gating (CSSL pulsed RFI)
 
 Configured in the `"gating"` block of `site_config.json` (`toggle`, `mode`, `window_ms`,
-`transition_ms` — unprefixed, the block namespaces them). `BrundageSoOp.m` copies them to the
+`transition_ms` — unprefixed, the block namespaces them). `CryoSoOp.m` copies them to the
 `cfg` fields below and validates `mode`. **When the block is absent or `"toggle"` is false, none
 of the `cfg.gating_*` fields are set** and `compute_L1`, `compute_rfi_spectrum`, and the viewer's
 raw views all run ungated.
@@ -217,6 +217,8 @@ and phase-safety.
 | `cfg.rfi_bands_l` | `[B.f_lo_hz, B.f_hi_hz]`, N x 2, RF Hz | loaded from `rfi_bands_L.csv` in `cfg.input_dir`; applied to **L** (load-only) calibration captures (compute_calib). Missing file -> `zeros(0,2)`: L calibration runs UNEXCISED. Same columns as `rfi_bands.csv` |
 | `cfg.muos_bands` | N x 2 RF Hz, see below | |
 | `cfg.rfi_apply_calib` | `true` | also excise calibration captures. With per-state band files, NL uses `cfg.rfi_bands_nl` and L uses `cfg.rfi_bands_l` (each independent of the signal `cfg.rfi_bands`) |
+| `cfg.calib_bm_min_kappa` | `2` | compute_calib band-matched columns: minimum noise-source excess `kappa = |C_RDNS|/|C_RDL|` (= P_NS/P_L) in the band, dimensionless. Below it the band's `kappa_`/`GPL_*_`/`P_*N_` columns are NaN (legacy columns still written). Brundage 2025-26 season: 6.5-13.5 unexcised, 10-33 notch |
+| `cfg.calib_bm_min_rho_l` | `0.05` | compute_calib band-matched columns: minimum load correlation `|C_RDL|/sqrt(P_DL*P_RL)` in the band, dimensionless and scale-free; guards the `kappa` denominator. Brundage season: >= 0.145 |
 
 **cfg.muos_bands** — the four MUOS WCDMA downlink channels (360-380 MHz, 5 MHz
 spacing, centers 362.5/367.5/372.5/377.5 MHz; guard nulls at 365/370/375 MHz —
@@ -254,8 +256,8 @@ so a band that applies to more than one dataset is duplicated across files.
 
 **Corrected 2026-07-06**: the "Entry value" column below previously showed
 the compute_rfi_spectrum/viewer *fallback* defaults for several fields, not
-the values `BrundageSoOp.m` actually assigns (confirmed by a direct read of
-`BrundageSoOp.m` lines 115-122). Six of the eight fields below differ from
+the values `CryoSoOp.m` actually assigns (confirmed by a direct read of
+`CryoSoOp.m` lines 115-122). Six of the eight fields below differ from
 their stage/viewer fallback, not just the two previously flagged — see
 [Divergent defaults](#divergent-defaults-entry-vs-viewer-fallbacks).
 
@@ -288,7 +290,7 @@ third knob, `chain_phase_ref_deg`, was retired 2026-07-17 — see
 
 **compute_rfi_spectrum** (`getdef`) — the "hidden" set below is never set by
 the entry script at all (no corresponding `cfg.*` assignment exists in
-`BrundageSoOp.m`):
+`CryoSoOp.m`):
 
 | Field | Fallback | Notes |
 |---|---|---|
@@ -310,7 +312,7 @@ line was removed as part of the cryosoop port.
 
 ## Divergent defaults (entry vs viewer fallbacks)
 
-**Corrected 2026-07-06**: a fresh re-check (`Processing/BrundageSoOp.m` lines
+**Corrected 2026-07-06**: a fresh re-check (`Processing/CryoSoOp.m` lines
 115-122 vs `stages/compute_rfi_spectrum.m`'s `getdef(...)` calls and
 `viewer/soop_viewer_layout.m` + `viewer/soop_viewer_render_rfi.m`'s
 `cfgdef(...)` calls) found the entry script diverges from the stage/viewer
@@ -335,7 +337,7 @@ the entry-value column above in its entirety; the fallback column only
 takes effect if a caller builds `cfg` without copying these fields from the
 entry (e.g. a bare `compute_rfi_spectrum(cfg)` call in a script or test that
 starts from an empty struct, or the viewer opened against a `cfg` that never
-went through `BrundageSoOp.m`).
+went through `CryoSoOp.m`).
 
 ## Chain-cal knobs
 

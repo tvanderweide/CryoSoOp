@@ -61,7 +61,9 @@ function soop_viewer_layout(V)
                             'ValueChangedFcn', @(~,~) V.CB.refresh(V));
     % AboveFreezing (wet-snow indicator): the ticked temperature series draw
     % as one semi-translucent orange band layer over the times ANY of them
-    % is > 0 degC, instead of temperature lines (soop_viewer_render_l2).
+    % is > 0 degC — on the candidates views instead of temperature lines
+    % (soop_viewer_render_l2), on the within-run views across every panel
+    % plus optional warm-run rings (soop_viewer_render_l1).
     S.cb_abvfrz = uicheckbox(r1, 'Text', 'AboveFreezing', 'Value', false, ...
                              'ValueChangedFcn', @(~,~) V.CB.refresh(V));
     S.cb_snowtemp = uicheckbox(r1, 'Text', 'SnowTemp', 'Value', false, ...
@@ -145,12 +147,15 @@ function soop_viewer_layout(V)
 
     S.panel = uipanel(r3);   % plots (tiledlayout rebuilt per render)
 
-    % Rows 31/32 (geometry toggles, footprint-map controls) are two-line
+    % Rows 33/34 (geometry toggles, footprint-map controls) are two-line
     % sub-grids — 56 px so both lines fit inside the ~240 px side panel.
-    % The 28 px control rows are children 1-30 (the run of 28s below), so a
+    % The control rows are children 1-32 (28 px each, except row 28), so a
     % new control row's height entry must be inserted BEFORE the two 56s.
-    info_gl = uigridlayout(r3, [40 1]);
-    info_gl.RowHeight  = [repmat({28}, 1, 30), {56, 56, 22, 150, 22, 250, 22, 60, 22, 'fit'}];
+    % Row 28 is the power-ratio hour-selection block: 0 px except on that
+    % view, where render_now sets SoopViewerState.POWRATIO_HRSEL_PX.
+    info_gl = uigridlayout(r3, [42 1]);
+    info_gl.RowHeight  = [repmat({28}, 1, 27), {0}, repmat({28}, 1, 4), ...
+                         {56, 56, 22, 150, 22, 250, 22, 60, 22, 'fit'}];
     info_gl.Padding    = [6 6 6 6];
     info_gl.Scrollable = 'on';   % side panel can scroll if content is tall
     % Title / X-label / Y-label override rows — text field + Set button. Empty
@@ -544,8 +549,8 @@ function soop_viewer_layout(V)
     S.minrun_row = minrun_row;
     S.minrun_row.Visible = 'off';
 
-    % Within-run scatter snowfall shading (rule and thresholds: the
-    % SNOWFALL_* constants in SoopViewerState) and the wind-speed panel.
+    % Within-run snowfall shading (rule and thresholds: the SNOWFALL_*
+    % constants in SoopViewerState), disabled while AboveFreezing is ticked.
     snowfall_row = uigridlayout(info_gl, [1 2]);
     snowfall_row.ColumnWidth = {'fit', 'fit'};
     snowfall_row.Padding = [0 0 0 0];
@@ -560,14 +565,81 @@ function soop_viewer_layout(V)
     S.snowfall_row = snowfall_row;
     S.snowfall_row.Visible = 'off';
 
-    wind_row = uigridlayout(info_gl, [1 1]);
+    % Within-run AboveFreezing warm-run rings (own row: a third checkbox does
+    % not fit beside the snowfall pair in the side-panel width).
+    warmring_row = uigridlayout(info_gl, [1 1]);
+    warmring_row.Padding = [0 0 0 0];
+    S.cb_warmring = uicheckbox(warmring_row, 'Text', 'AboveFreezing - Warm-run rings', ...
+        'Value', true, 'Enable', 'off', ...
+        'Tooltip', sprintf(['With AboveFreezing and a temperature box ticked, ring ' ...
+            'each plotted run whose nearest finite reading of a ticked sensor ' ...
+            'within %c%d min of the run time is > %g %sC.'], char(177), ...
+            SoopViewerState.ABOVE_FREEZING_NEAREST_WINDOW_MIN, ...
+            SoopViewerState.ABOVE_FREEZING_THRESHOLD_C, char(176)), ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.warmring_row = warmring_row;
+    S.warmring_row.Visible = 'off';
+
+    % Wind-speed panel toggle; the power-ratio view's IQR checkbox shares
+    % the row (shown only on that view).
+    wind_row = uigridlayout(info_gl, [1 2]);
+    wind_row.ColumnWidth = {'fit', 'fit'};
     wind_row.Padding = [0 0 0 0];
     S.cb_wind = uicheckbox(wind_row, 'Text', 'Wind speed', 'Value', false, ...
         'Tooltip', ['Mean wind speed panel (m/s). A flat 0 during a storm ' ...
                     'usually means an iced anemometer, not calm air.'], ...
         'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.cb_runsd = uicheckbox(wind_row, 'Text', 'IQR per run', ...
+        'Value', false, 'Visible', 'off', ...
+        'Tooltip', ['Error bars: interquartile range (25th-75th percentile) ' ...
+                    'of the run''s linear capture ratios, shown in dB — the ' ...
+                    'within-run spread, not the uncertainty of the median.'], ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
     S.wind_row = wind_row;
     S.wind_row.Visible = 'off';
+
+    % Power-ratio view: ratio mode (raw total power, gain-corrected,
+    % calibrated, or all three stacked) and which run-start hours to plot. One checkbox per
+    % scheduled hour (capture clock) plus 'Off-schedule' for runs starting
+    % at any other hour; All / None set every box.
+    hrsel_row = uigridlayout(info_gl, [6 4]);
+    hrsel_row.RowHeight = repmat({22}, 1, 6);
+    hrsel_row.ColumnWidth = repmat({'1x'}, 1, 4);
+    hrsel_row.RowSpacing = 2;  hrsel_row.ColumnSpacing = 2;
+    hrsel_row.Padding = [0 0 0 0];
+    lbl = uilabel(hrsel_row, 'Text', 'Ratio', 'FontWeight', 'bold');
+    lbl.Layout.Row = 1;  lbl.Layout.Column = 1;
+    S.dd_prmode = uidropdown(hrsel_row, ...
+        'Items', {'Raw P_R/P_D', 'Gain-corrected', 'Calibrated S_R/S_D', 'All'}, ...
+        'ItemsData', {'raw', 'gain', 'cal', 'all'}, 'Value', 'raw', ...
+        'Tooltip', ['Raw: total processed channel power ratio (receiver noise ' ...
+                    'and chain gains included). Gain-corrected: raw ratio times ' ...
+                    'GPL_De/GPL_Re (chain gain ratio removed, receiver noise kept). ' ...
+                    'Calibrated: receiver noise subtracted and gains corrected. ' ...
+                    'All three use the run''s band-matched NL/L calibration where ' ...
+                    'needed. All: stacked panels.'], ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.dd_prmode.Layout.Row = 1;  S.dd_prmode.Layout.Column = [2 4];
+    lbl = uilabel(hrsel_row, 'Text', 'Run hours', 'FontWeight', 'bold');
+    lbl.Layout.Row = 2;  lbl.Layout.Column = [1 2];
+    S.btn_hrsel_all = uibutton(hrsel_row, 'Text', 'All', ...
+        'ButtonPushedFcn', @(~,~) hrsel_set(V, true));
+    S.btn_hrsel_none = uibutton(hrsel_row, 'Text', 'None', ...
+        'ButtonPushedFcn', @(~,~) hrsel_set(V, false));
+    sched = SoopViewerState.POWRATIO_SCHED_HOURS;
+    cbs = gobjects(1, numel(sched));
+    for k = 1:numel(sched)
+        cbs(k) = uicheckbox(hrsel_row, 'Text', sprintf('%02d:00', sched(k)), ...
+            'Value', true, 'UserData', sched(k), ...
+            'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    end
+    S.cb_hrsel = cbs;
+    S.cb_hrsel_off = uicheckbox(hrsel_row, 'Text', 'Off-schedule', 'Value', true, ...
+        'Tooltip', 'Runs whose start rounds to an hour not listed above.', ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.cb_hrsel_off.Layout.Column = [1 2];
+    S.hrsel_row = hrsel_row;
+    S.hrsel_row.Visible = 'off';
 
     % Theoretical phase-from-SWE overlay (candidate control block, directly
     % after the SNR cutoff — NOT the calibration snr_row above). Checkbox
@@ -733,4 +805,11 @@ function soop_viewer_layout(V)
     S.src_box = uigridlayout(info_gl, [1 1]);
     S.src_box.Padding = [0 0 0 0];
     S.src_box.RowSpacing = 2;
+end
+
+
+function hrsel_set(V, tf)
+% Set every power-ratio hour-selection checkbox to tf and redraw.
+    set([V.cb_hrsel, V.cb_hrsel_off], 'Value', tf);
+    V.CB.refresh(V);
 end

@@ -283,7 +283,7 @@ function R = chain_phase_runs(calib_csv, gap_min)
     if ismember('overflow_flag', C.Properties.VariableNames)
         C = C(C.overflow_flag == 0, :);
     end
-    [C.session_id, n_bad] = norm_sentinels(C.session_id);
+    [C.session_id, n_bad] = session_norm(C.session_id);
     if n_bad > 0
         fprintf(['[L2] WARNING(chaincal-prov): %d calib pair(s) with malformed ' ...
                  'session_id treated as unknown.\n'], n_bad);
@@ -350,30 +350,11 @@ function s = session_sentinels(T)
         s = repmat("unknown", height(T), 1);
         return;
     end
-    [s, n_bad] = norm_sentinels(T.session_id);
+    [s, n_bad] = session_norm(T.session_id);
     if n_bad > 0
         fprintf(['[L2] WARNING(chaincal-prov): %d signal row(s) with malformed ' ...
                  'session_id treated as unknown.\n'], n_bad);
     end
-end
-
-
-function [s, n_bad] = norm_sentinels(raw)
-% Canonicalize persisted session sentinels on the CSV read path:
-% trim, '\' -> '/', case-normalize the reserved sentinels, and validate the
-% "<YYYYMMDD>/<HHMMSS>" run-key shape. Anything else is malformed and fails
-% closed to "unknown" — session_key.m guarantees canonical values at write
-% time, but hand-edited or foreign CSVs must not be trusted as keys.
-    s = strtrim(string(raw));
-    s = strrep(s, '\', '/');
-    s(ismissing(s) | s == "") = "unknown";
-    s(strcmpi(s, "legacy-flat")) = "legacy-flat";
-    s(strcmpi(s, "unknown"))     = "unknown";
-    keyish = ~ismember(s, ["legacy-flat", "unknown"]);
-    okkey  = ~cellfun(@isempty, regexp(cellstr(s), '^\d{8}/\d{6}$', 'once'));
-    bad    = keyish & ~okkey(:);
-    n_bad  = sum(bad);
-    s(bad) = "unknown";
 end
 
 

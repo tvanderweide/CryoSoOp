@@ -412,7 +412,7 @@ function WX = load_snodar(cfg)
 % soil_vwc reads cfg.wx_soil_vwc_cols (see soil_column_names). Every sensor is
 % optional and independent: a missing header NaN-fills only its own column, so
 % one absent sensor never blocks the rest of the file from loading. The
-% cfg.wx_*_cols overrides are set per site in BrundageSoOp.m's weather block.
+% cfg.wx_*_cols overrides are set per site in CryoSoOp.m's weather block.
 %
 % Timestamp timebase: when cfg.wx_tz is set (the logger's clock zone — Campbell
 % loggers run FIXED standard time year-round, no DST), timestamps are converted

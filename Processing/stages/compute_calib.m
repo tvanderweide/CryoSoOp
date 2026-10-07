@@ -24,8 +24,11 @@ function compute_calib(cfg)
 % Output: cfg.out_dir/BrundageSoOp_calib.csv (appended per batch — an
 % interrupted run resumes from the last completed batch). Columns include
 % rho_DRL, rho_DRNS, SNR_DNS (Eq. 39a), SNR_RNS (Eq. 39b), P_NS,
-% overflow_flag, nl_peak_lag, l_peak_lag, n_samps_nl, n_samps_l, and
-% session_id. session_id is the run key used by the L2 chain-calibration join.
+% overflow_flag, nl_peak_lag, l_peak_lag, n_samps_nl, n_samps_l, the
+% band-matched kappa_/GPL_De_/GPL_Re_/P_DN_/P_RN_ columns (suffix _fd, _fd_muos;
+% ADC^2 in L1 Signal-operator units, see bandmatch_pair) and session_id.
+% session_id is the run key used by the L2 chain-calibration join. Each method
+% dir also gets BrundageSoOp_calib_bandmatch.json (operator_manifest).
 %
 % overflow_flag (0/1): set if either file in the NL/L pair was flagged by
 % find_overflows (cfg.overflow_file); such pairs' rho_DRL/rho_DRNS are
@@ -47,6 +50,35 @@ function compute_calib(cfg)
         out_calib{mi} = fullfile(E_rfi.method_out_dir(cfg.out_dir, methods{mi}), ...
                                  'BrundageSoOp_calib.csv');
     end
+
+    % --- Band-matched calibration operator (L1 Signal operator) ---
+    % The *_fd / *_fd_muos columns pass NL/L through exactly compute_L1's
+    % Signal operator: first num_segs*npts samples, Hann segments, the SIGNAL
+    % rfi_bands on the full spectrum, then the full-band or MUOS bins, 1/npts^2.
+    % Gated L1 is not modeled, so gating leaves these columns NaN.
+    O  = operator_manifest();
+    BM = struct();
+    BM.npts      = floor(cfg.fs * cfg.Ti);
+    BM.num_segs  = cfg.num_segs;
+    nw           = (0:BM.npts-1)';
+    BM.win       = 0.5 * (1 - cos(2*pi*nw / (BM.npts-1)));   % Hann, matches compute_L1
+    cfgb         = cfg;
+    cfgb.rfi_methods = methods;
+    BM.excis     = rfi_prepare_bands(cfgb, getfield_default(cfg, 'rfi_bands', zeros(0, 2)), BM.npts);
+    BM.muos_mask = E_rfi.band_mask(getfield_default(cfg, 'muos_bands', zeros(0, 2)), ...
+                                   cfg.freq_hz, cfg.fs, BM.npts);
+    BM.min_kappa = getfield_default(cfg, 'calib_bm_min_kappa', 2);     % P_NS/P_L in band
+    BM.min_rho   = getfield_default(cfg, 'calib_bm_min_rho_l', 0.05);  % |C_RDL|/sqrt(P_DL P_RL)
+    BM.enabled   = ~(isfield(cfg, 'gating_toggle') && isequal(cfg.gating_toggle, true));
+    if ~BM.enabled
+        fprintf(['[calib] WARNING(bandmatch): cfg.gating_toggle is on — band-matched ' ...
+                 'columns are written as NaN (gated L1 is not supported).\n']);
+    end
+    man = cell(nM, 1);
+    for mi = 1:nM
+        man{mi} = calib_manifest(O, cfg, methods{mi}, BM);
+    end
+    man_extra = {'calib_schema', 'bandmatch_valid', 'calib_bm_min_kappa', 'calib_bm_min_rho_l'};
 
     % --- Load overflow base names (find_overflows output) ---
     if isfield(cfg, 'overflow_file') && isfile(cfg.overflow_file)
@@ -110,37 +142,46 @@ function compute_calib(cfg)
                    'may be truncated — inspect and remove it, then re-run.'], ...
                    oc, ME.message);
         end
-        if ismember('n_samps_nl', prev.Properties.VariableNames)
-            % Required sample-count fields are present; continue incrementally.
-            done_nl{mi} = prev.nl_base;
+        if isequal(prev.Properties.VariableNames, calib_vars())
+            % Current schema (v7): append incrementally while the band-matched
+            % operator is unchanged; otherwise archive and recompute.
+            d = {'manifest missing'};
+            m_prev = O.read(fullfile(fileparts(oc), O.CALIB_NAME));
+            if ~isempty(m_prev), d = O.compare(man{mi}, m_prev, man_extra); end
+            if isempty(d)
+                done_nl{mi} = prev.nl_base;
+            else
+                archived = archive_csv(oc, "v7op");
+                fprintf(['[calib] %s band-matched operator changed (%s) — archived ' ...
+                         'to %s; reprocessing every pair.\n'], oc, strjoin(d, ', '), archived);
+            end
+        elseif ismember('n_samps_nl', prev.Properties.VariableNames)
+            % v6 (or any other header with sample counts): positional append
+            % needs the exact v7 header, so archive and recompute every pair.
+            archived = archive_csv(oc, "v6");
+            fprintf(['[calib] %s is schema v6 (no band-matched columns) — archived ' ...
+                     'to %s; reprocessing under v7. Legacy columns are recomputed; ' ...
+                     'check them with calib_compare_archive.\n'], oc, archived);
         elseif ismember('nl_peak_lag', prev.Properties.VariableNames)
             % Missing sample counts identify phase-incompatible output;
             % archive it and recompute every pair.
-            stamp = string(datetime('now', 'Format', 'yyyyMMdd'));
-            archived = strrep(oc, '.csv', "_v4_" + stamp + ".csv");
-            movefile(oc, archived);
+            archived = archive_csv(oc, "v4");
             fprintf(['[calib] %s is schema v4 (no n_samps_nl) — archived to %s; ' ...
-                     'reprocessing under v5. NOTE: v5 unifies the convention to ' ...
+                     'reprocessing under v7. NOTE: v5 unified the convention to ' ...
                      'D.*conj(R); C_RDL_phase_deg / C_RDNS_phase_deg negate vs ' ...
                      'the archived v4 values.\n'], oc, archived);
         elseif ismember('SNR_DNS', prev.Properties.VariableNames)
-            stamp = string(datetime('now', 'Format', 'yyyyMMdd'));
-            archived = strrep(oc, '.csv', "_v3_" + stamp + ".csv");
-            movefile(oc, archived);
+            archived = archive_csv(oc, "v3");
             fprintf(['[calib] %s is schema v3 (no nl_peak_lag) — ' ...
-                     'archived to %s; reprocessing under v5.\n'], oc, archived);
+                     'archived to %s; reprocessing under v7.\n'], oc, archived);
         elseif ismember('rho_DRNS', prev.Properties.VariableNames)
-            stamp = string(datetime('now', 'Format', 'yyyyMMdd'));
-            archived = strrep(oc, '.csv', "_v2_" + stamp + ".csv");
-            movefile(oc, archived);
+            archived = archive_csv(oc, "v2");
             fprintf(['[calib] %s is schema v2 (no SNR_DNS) — ' ...
-                     'archived to %s; reprocessing under v5.\n'], oc, archived);
+                     'archived to %s; reprocessing under v7.\n'], oc, archived);
         else
-            stamp = string(datetime('now', 'Format', 'yyyyMMdd'));
-            archived = strrep(oc, '.csv', "_v1_" + stamp + ".csv");
-            movefile(oc, archived);
+            archived = archive_csv(oc, "v1");
             fprintf(['[calib] %s is schema v1 (no rho_DRNS) — ' ...
-                     'archived to %s; reprocessing under v5.\n'], oc, archived);
+                     'archived to %s; reprocessing under v7.\n'], oc, archived);
         end
     end
 
@@ -300,9 +341,12 @@ function compute_calib(cfg)
     end
     fprintf('[calib] %d new calibration pair(s) across %d method(s).\n', numel(jobs), nM);
 
+    % The manifest is written before the first append, so an interrupted run
+    % resumes incrementally against the same operator.
     for mi = 1:nM
         dm = fileparts(out_calib{mi});
         if ~isfolder(dm), mkdir(dm); end
+        O.write(fullfile(dm, O.CALIB_NAME), man{mi});
     end
     if ~isfield(cfg, 'batch_size'), cfg.batch_size = 200; end
 
@@ -323,7 +367,7 @@ function compute_calib(cfg)
 
         ovf_set = overflow_set;   % broadcast to parfor workers
         parfor k = 1:nb
-            rows{k} = process_calib_pair(batch(k), cfg, ovf_set, methods, apply_rfi);
+            rows{k} = process_calib_pair(batch(k), cfg, ovf_set, methods, apply_rfi, BM);
         end
 
         % rows{k} is a 1xnM cell (one calib row per method, or [] if skipped);
@@ -350,8 +394,9 @@ end
 
 
 % =========================================================================
-function rows = process_calib_pair(job, cfg, overflow_set, methods, apply_rfi)
-% Compute Eqs. 23–40 for one NL–L pair and each RFI method.
+function rows = process_calib_pair(job, cfg, overflow_set, methods, apply_rfi, BM)
+% Compute Eqs. 23–40 for one NL–L pair and each RFI method, plus the
+% band-matched columns (bandmatch_pair) through the L1 Signal operator BM.
 % rows follows methods order; unreadable or degenerate products remain empty.
 %
 % Excision is done in the frequency domain: the lag-0 products (Eqs. 24-27) are
@@ -506,6 +551,185 @@ function rows = process_calib_pair(job, cfg, overflow_set, methods, apply_rfi)
         row.session_id       = job.session_id; % Keep last to match metadata-only patches.
         rows{mi} = row;
     end
+    if all(cellfun(@isempty, rows)), return; end
+
+    % Band-matched columns, inserted before session_id. The full-capture
+    % spectra are released first so this pass adds no peak memory.
+    clear F_DNS F_RNS F_DL F_RL F_DNSm F_RNSm F_DLm F_RLm
+    bm = bandmatch_pair(E_DNS, E_RNS, E_DL, E_RL, methods, apply_rfi, BM, job.nl_base);
+    for mi = 1:nMeth
+        if isempty(rows{mi}), continue; end
+        row = rmfield(rows{mi}, 'session_id');
+        for f = fieldnames(bm{mi})'
+            row.(f{1}) = bm{mi}.(f{1});
+        end
+        row.session_id = job.session_id;
+        rows{mi} = row;
+    end
+end
+
+
+% =========================================================================
+function vars = calib_vars()
+% Ordered calib CSV header (schema v7). Positional appends require exactly
+% this header; the band-matched columns sit before session_id.
+    vars = [{'timestamp', 'nl_base', 'l_base', 'C_RDL_amp', 'C_RDL_phase_deg', ...
+             'C_RDNS_amp', 'C_RDNS_phase_deg', 'P_DL', 'P_RL', 'P_DNS', 'P_RNS', ...
+             'G_De', 'G_Re', 'P_DN', 'P_RN', 'rho_DRL', 'rho_DRNS', 'SNR_DL', ...
+             'SNR_RL', 'P_NS', 'SNR_DNS', 'SNR_RNS', 'overflow_flag', ...
+             'nl_peak_lag', 'l_peak_lag', 'n_samps_nl', 'n_samps_l'}, ...
+            bandmatch_vars(), {'session_id'}];
+end
+
+
+function v = bandmatch_vars()
+% Band-matched column names, band suffix _fd (all bins) then _fd_muos.
+    v = {};
+    for b = {'fd', 'fd_muos'}
+        v = [v, strcat({'kappa_', 'GPL_De_', 'GPL_Re_', 'P_DN_', 'P_RN_'}, b{1})]; %#ok<AGROW>
+    end
+end
+
+
+% =========================================================================
+function bm = bandmatch_pair(E_DNS, E_RNS, E_DL, E_RL, methods, apply_rfi, BM, base)
+% Band-matched Eqs. 31/34/36 for one NL–L pair, per RFI method (bm{mi} is a
+% struct of the bandmatch_vars() fields, NaN where unusable).
+%
+% Per state, band b and channel e (D = ch0 direct, R = ch1 reflected), with
+% compute_L1's operator: P_e,b = mean_seg sum_b |Fm_e|^2 / npts^2 and the lag-0
+% cross term C_b = mean_seg sum_b Fm_D.*conj(Fm_R) / npts^2 (complex; the
+% magnitude is taken after averaging). Then
+%   kappa_b  = |C_NS,b| / |C_L,b|                    (Eq. 31, = P_NS/P_L in band)
+%   GPL_e,b  = (P_eNS,b - P_eL,b) / (kappa_b - 1)     (Eq. 34, = G_e*P_L in band)
+%   P_eN,b   = P_eL,b - GPL_e,b                       (Eq. 36, receiver noise)
+% all in L1 units (ADC^2), so P_L, k_B, the Hann factor and the band fraction
+% cancel. Quality gates (BM.min_kappa, BM.min_rho on |C_L|/sqrt(P_DL P_RL),
+% NL power above L power per channel) leave a band NaN; P_eN is not clamped.
+    nMeth = numel(methods);
+    blank = cell2struct(num2cell(nan(1, 10)), bandmatch_vars(), 2);
+    bm    = repmat({blank}, 1, nMeth);
+    n_need = BM.num_segs * BM.npts;
+    if ~BM.enabled, return; end
+    if numel(E_DNS) < n_need || numel(E_DL) < n_need
+        fprintf(['[calib] band-match: %s has %d / %d samples (< num_segs*npts = %d) ' ...
+                 '— band-matched columns NaN.\n'], base, numel(E_DNS), numel(E_DL), n_need);
+        return;
+    end
+
+    A_NS = bandmatch_state(E_DNS, E_RNS, methods, apply_rfi, BM);
+    A_L  = bandmatch_state(E_DL,  E_RL,  methods, apply_rfi, BM);
+    bands = {'fd', 'fd_muos'};
+    for mi = 1:nMeth
+        for bi = 1:2
+            ns = A_NS{mi, bi};  l = A_L{mi, bi};
+            [vals, why] = bandmatch_solve(ns, l, BM);
+            if ~isempty(why)
+                fprintf('[calib] band-match %s (%s, %s): %s — NaN.\n', ...
+                        base, methods{mi}, bands{bi}, why);
+                continue;
+            end
+            sfx = ['_' bands{bi}];
+            bm{mi}.(['kappa'  sfx]) = vals(1);
+            bm{mi}.(['GPL_De' sfx]) = vals(2);
+            bm{mi}.(['GPL_Re' sfx]) = vals(3);
+            bm{mi}.(['P_DN'   sfx]) = vals(4);
+            bm{mi}.(['P_RN'   sfx]) = vals(5);
+        end
+    end
+end
+
+
+function A = bandmatch_state(ed, er, methods, apply_rfi, BM)
+% Segment-averaged band products of one calibration state through the L1
+% Signal operator. A{mi, bi} = struct(pd, pr, c) for band bi (1 = all bins,
+% 2 = MUOS bins; empty band -> NaN). One segment spectrum per channel lives
+% at a time; only scalars accumulate.
+    nMeth = numel(methods);
+    A = repmat({struct('pd', 0, 'pr', 0, 'c', complex(0))}, nMeth, 2);
+    mm = BM.muos_mask;
+    for seg = 1:BM.num_segs
+        i1 = (seg-1)*BM.npts + 1;
+        i2 =  seg   *BM.npts;
+        FD = fft(ed(i1:i2) .* BM.win);
+        FR = fft(er(i1:i2) .* BM.win);
+        for mi = 1:nMeth
+            FDm = apply_rfi(FD, methods{mi}, BM.excis);
+            FRm = apply_rfi(FR, methods{mi}, BM.excis);
+            pD = abs(FDm).^2;  pR = abs(FRm).^2;  x = FDm .* conj(FRm);   % D.*conj(R)
+            A{mi, 1}.pd = A{mi, 1}.pd + sum(pD);
+            A{mi, 1}.pr = A{mi, 1}.pr + sum(pR);
+            A{mi, 1}.c  = A{mi, 1}.c  + sum(x);
+            A{mi, 2}.pd = A{mi, 2}.pd + sum(pD(mm));
+            A{mi, 2}.pr = A{mi, 2}.pr + sum(pR(mm));
+            A{mi, 2}.c  = A{mi, 2}.c  + sum(x(mm));
+        end
+        clear FD FR FDm FRm pD pR x
+    end
+    scale = 1 / (BM.num_segs * BM.npts^2);   % segment mean, L1 1/npts^2
+    for mi = 1:nMeth
+        for bi = 1:2
+            a = A{mi, bi};
+            a.pd = a.pd * scale;  a.pr = a.pr * scale;  a.c = a.c * scale;
+            if bi == 2 && ~any(mm)
+                a = struct('pd', NaN, 'pr', NaN, 'c', complex(NaN));
+            end
+            A{mi, bi} = a;
+        end
+    end
+end
+
+
+function [vals, why] = bandmatch_solve(ns, l, BM)
+% [kappa GPL_De GPL_Re P_DN P_RN] from one band's NL (ns) and L (l)
+% products, or why = reason text when a quality gate fails.
+    vals = nan(1, 5);  why = '';
+    q = [ns.pd, ns.pr, abs(ns.c), l.pd, l.pr, abs(l.c)];
+    if ~all(isfinite(q)) || any(q(1:2) <= 0) || any(q(4:5) <= 0)
+        why = 'non-finite or non-positive band products';  return;
+    end
+    rho_l = abs(l.c) / sqrt(l.pd * l.pr);
+    if ~(rho_l >= BM.min_rho)
+        why = sprintf('load correlation %.3g < calib_bm_min_rho_l %.3g', rho_l, BM.min_rho);  return;
+    end
+    kappa = abs(ns.c) / abs(l.c);
+    if ~(kappa >= BM.min_kappa)
+        why = sprintf('kappa %.3g < calib_bm_min_kappa %.3g', kappa, BM.min_kappa);  return;
+    end
+    if ~(ns.pd > l.pd && ns.pr > l.pr)
+        why = 'NL power not above L power on both channels';  return;
+    end
+    gpl_d = (ns.pd - l.pd) / (kappa - 1);
+    gpl_r = (ns.pr - l.pr) / (kappa - 1);
+    vals = [kappa, gpl_d, gpl_r, l.pd - gpl_d, l.pr - gpl_r];
+    if ~all(isfinite(vals))
+        vals = nan(1, 5);  why = 'non-finite solution';
+    end
+end
+
+
+% =========================================================================
+function m = calib_manifest(O, cfg, method, BM)
+% Operator manifest of the band-matched columns for one method dir.
+    m = O.build(cfg, method, 'compute_calib');
+    m.calib_schema       = 'v7';
+    m.bandmatch_valid    = BM.enabled;      % false: gating on, columns NaN
+    m.calib_bm_min_kappa = BM.min_kappa;
+    m.calib_bm_min_rho_l = BM.min_rho;
+end
+
+
+% =========================================================================
+function archived = archive_csv(oc, tag)
+% Move oc to <name>_<tag>_<yyyyMMdd>[_N].csv without overwriting an archive.
+    stamp = string(datetime('now', 'Format', 'yyyyMMdd'));
+    archived = strrep(string(oc), ".csv", "_" + tag + "_" + stamp + ".csv");
+    k = 1;
+    while isfile(archived)
+        k = k + 1;
+        archived = strrep(string(oc), ".csv", "_" + tag + "_" + stamp + "_" + k + ".csv");
+    end
+    movefile(oc, archived);
 end
 
 

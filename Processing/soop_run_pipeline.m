@@ -1,6 +1,6 @@
 function soop_run_pipeline(cfg, toggles)
 % Run the Brundage SoOp processing pipeline for one cfg and a set of toggles.
-% Supports programmatic runs; BrundageSoOp.m builds cfg/toggles and launches the
+% Supports programmatic runs; CryoSoOp.m builds cfg/toggles and launches the
 % interactive viewer separately.
 %
 %   soop_run_pipeline(cfg, toggles)

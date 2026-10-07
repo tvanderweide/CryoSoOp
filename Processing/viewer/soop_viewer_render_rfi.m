@@ -36,7 +36,7 @@ function rfi_explorer(V)
         % successful load below).
         S.rfi_bands = zeros(0,2);  S.rfi_src = strings(0,1);  S.rfi_chan = strings(0,1);
         show_msg(['Needs ' info.spectrum ' in ' S.rfi_dir ...
-                  ' — set run_rfi = true and run BrundageSoOp.']);
+                  ' — set run_rfi = true and run CryoSoOp.']);
         S.lbl_rfi.Text = '— bands';
         return;
     end
@@ -125,7 +125,7 @@ function rfi_filter_psd(V, ~)
     csvp = fullfile(S.rfi_dir, info.spectrum);
     if ~isfile(csvp)
         show_msg(['Needs ' info.spectrum ' in ' S.rfi_dir ...
-                  ' — set run_rfi = true and run BrundageSoOp.']);
+                  ' — set run_rfi = true and run CryoSoOp.']);
         return;
     end
     bands = rfi_curated_bands(V.cfg, info.name);

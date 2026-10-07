@@ -1,7 +1,7 @@
 function BrundageSoOp_viewer(cfg)
 % Interactive season viewer for Brundage SoOp products and raw captures.
 %
-% Usage: BrundageSoOp_viewer(cfg)  — same cfg struct as BrundageSoOp.m.
+% Usage: BrundageSoOp_viewer(cfg)  — same cfg struct as CryoSoOp.m.
 %   cfg.out_dir   — folder holding BrundageSoOp_L1_sig.csv / _calib.csv
 %                   (local results or CSVs copied back from Borah)
 %   cfg.data_dir  — raw capture folder (e.g. F:\Data\) for the Raw: views

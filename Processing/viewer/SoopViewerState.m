@@ -18,6 +18,9 @@ classdef SoopViewerState < handle
         ABOVE_FREEZING_THRESHOLD_C = 0;
         ABOVE_FREEZING_NEAREST_WINDOW_MIN = 35;
         ABOVE_FREEZING_NEAREST_LINE_WIDTH = 6;
+        % Within-run views: warm-run ring MarkerSize (pt) at Pt x1; scales
+        % with Pt x like the run points it encircles.
+        WARM_RING_MARKER_SIZE = 8;
         % SnowTemp - Nearest: match tolerance for pairing a kept capture with a
         % DTC profile, sized for the station's 15-minute logging cadence. Held
         % separately from the AboveFreezing window so the two features stay
@@ -52,6 +55,22 @@ classdef SoopViewerState < handle
         WRSCATTER_MIN_CAPTURES = 10;
         % Within-run scatter: Pt x value applied when the view is opened.
         WRSCATTER_PT_SCALE = 3;
+        % Power-ratio view: scheduled run-start hours (capture clock) offered
+        % as hour-selection checkboxes; any other hour is 'Off-schedule'.
+        POWRATIO_SCHED_HOURS = 0:2:22;
+        % Power-ratio view: side-panel height (px) of the ratio-mode +
+        % hour-selection block (6 lines of 22 px + 2 px spacing); 0 on every
+        % other view.
+        POWRATIO_HRSEL_PX = 142;
+        % Power-ratio view, calibrated S_R/S_D: minimum direct-channel excess
+        % SNR 10*log10((P_D - P_DN)/P_DN) (dB) a capture needs. 0 dB keeps
+        % captures whose direct signal is at least the receiver noise (the
+        % Brundage direct DSNR median is ~4.8 dB).
+        POWRATIO_MIN_DSNR_DB = 0;
+        % Power-ratio view: gap (min) splitting legacy-flat captures and
+        % calibration pairs into runs for the calibration join (compute_calib
+        % pairs NL/L with the same 20 min rule).
+        POWRATIO_CAL_RUN_GAP_MIN = 20;
         % Run-relative SNR rejection: default drop (dB below the run's
         % median/max SNR). 5 dB below the median removes ~6 % of captures on
         % the Brundage notch product; the same drop below the max removes ~17 %.
@@ -195,8 +214,17 @@ classdef SoopViewerState < handle
         cb_wetsnow
         cb_coldsnow
         snowfall_row
+        cb_warmring
+        warmring_row
         cb_wind
+        cb_runsd
         wind_row
+        dd_prmode
+        cb_hrsel
+        cb_hrsel_off
+        btn_hrsel_all
+        btn_hrsel_none
+        hrsel_row
         cb_ovf
         ovf_row
         cb_theory

@@ -90,6 +90,7 @@ end
 function sd = run_ydata(V)
     ax = main_ax(V);
     h = [findobj(ax, 'Type', 'line'); findobj(ax, 'Type', 'scatter')];
+    h = h(~strcmp(get(h, {'Tag'}), 'warm_key'));   % skip the ring legend key
     sd = h(1).YData(:);
 end
 
@@ -264,6 +265,7 @@ function test_render_now_rows_and_enable(tc)
     verifyTrue(tc, logical(V.minrun_row.Visible));
     verifyTrue(tc, logical(V.snowfall_row.Visible));
     verifyTrue(tc, logical(V.wind_row.Visible));
+    verifyFalse(tc, logical(V.cb_runsd.Visible));   % power-ratio view only
     verifyTrue(tc, logical(V.snrcut_row.Visible));
     verifyTrue(tc, logical(V.snrcolor_row.Visible));
     verifyTrue(tc, logical(V.cb_swe.Visible));
@@ -352,4 +354,105 @@ function test_filtered_bridge_keeps_run_identity(tc)
     [~, sd] = V.M.circ_stats([0; 60]);
     verifyEqual(tc, h(1).YData(1), sd, 'AbsTol', 1e-9);
     verifyEqual(tc, h(1).XData(1), t(1));
+end
+
+
+% ------------------------------------------------------------ AboveFreezing
+
+function V = abvfrz_wr_viewer(tc)
+% Phase-scatter view of l1_runs with AirTC +2 C from 01:30 to 02:30 and from
+% 03:30 to 04:30 (around runs 2 and 3), AboveFreezing + AirTC ticked, the
+% depth tile off.
+    V = wr_viewer(tc);
+    V.sp_snrcut.Value = 0;
+    WX = wx_day(tc);
+    h = hours(WX.timestamp - tc.TestData.t0);
+    WX.airtc_c((h >= 1.5 & h <= 2.5) | (h >= 3.5 & h <= 4.5)) = 2;
+    V.WX = WX;
+    V.cb_abvfrz.Value = true;  V.cb_airtc.Value = true;
+    V.cb_depth.Value = false;
+end
+
+function [x, y, h] = wr_rings(V)
+% Warm-ring marker coordinates (and handles) on the phase-scatter axes.
+    h = findall(main_ax(V), 'Tag', 'wr_warm');
+    x = NaT(0, 1);  y = zeros(0, 1);
+    for k = 1:numel(h)
+        x = [x; h(k).XData(:)];  y = [y; h(k).YData(:)];   %#ok<AGROW>
+    end
+end
+
+function test_abvfrz_phase_scatter_bands_and_rings(tc)
+    % Run 2 (02:00) is warm and plotted -> one ring at its point; run 3
+    % (04:00) is warm but hidden by the 10-capture minimum -> no ring. The
+    % orange band shades the scatter and temperature axes; Wet snowfall
+    % ticked draws nothing; Pt x scales the ring once; rings off -> none.
+    V = abvfrz_wr_viewer(tc);
+    cleanup = onCleanup(@() delete(V.fig));
+    V.cb_wetsnow.Value = true;
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    [x, y, h] = wr_rings(V);
+    verifyEqual(tc, x, tc.TestData.t0 + hours(2));
+    sd = run_ydata(V);
+    verifyEqual(tc, y, sd(2));
+    verifyEqual(tc, h.MarkerSize, SoopViewerState.WARM_RING_MARKER_SIZE, 'AbsTol', 1e-12);
+    axs = findobj(V.panel, 'Type', 'axes');
+    verifyNumElements(tc, axs, 2);
+    for k = 1:2
+        r = findobj(axs(k), 'Type', 'constantregion');
+        verifyNumElements(tc, r, 2);
+        verifyEqual(tc, vertcat(r.FaceColor), repmat([1.0 0.55 0.10], 2, 1), 'AbsTol', 1e-12);
+    end
+    lg = findobj(V.fig, 'Type', 'legend');
+    lg = lg(arrayfun(@(l) l.Axes == main_ax(V), lg));
+    verifyTrue(tc, any(startsWith(lg.String, 'Warm run')));
+    V.sp_ptsz.Value = 3;
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    [~, ~, h] = wr_rings(V);
+    verifyEqual(tc, h.MarkerSize, 3 * SoopViewerState.WARM_RING_MARKER_SIZE, 'AbsTol', 1e-12);
+    V.cb_warmring.Value = false;
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    verifyEmpty(tc, wr_rings(V));
+    V.sp_minrun.Value = 1;  V.cb_warmring.Value = true;
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    verifyEqual(tc, wr_rings(V), tc.TestData.t0 + hours([2; 4]));
+end
+
+function test_abvfrz_phase_scatter_colorized_rings(tc)
+    % Hour coloring draws a Scatter; the ring layer stays a separate black
+    % Line on top, the scatter colors are unchanged, and Pt x 2 scales the
+    % ring MarkerSize and the scatter SizeData once each.
+    V = abvfrz_wr_viewer(tc);
+    cleanup = onCleanup(@() delete(V.fig));
+    V.cb_hourcolor.Value = true;
+    V.sp_ptsz.Value = 2;
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    s = findobj(main_ax(V), 'Type', 'scatter');
+    verifyNumElements(tc, s, 1);
+    verifyEqual(tc, s.CData(:), [0.5; 2.5]);
+    verifyEqual(tc, s.SizeData, 16 * 4, 'AbsTol', 1e-12);
+    [x, ~, h] = wr_rings(V);
+    verifyEqual(tc, x, tc.TestData.t0 + hours(2));
+    verifyClass(tc, h, 'matlab.graphics.chart.primitive.Line');
+    verifyEqual(tc, h.Color, [0 0 0]);
+    verifyEqual(tc, h.MarkerSize, 2 * SoopViewerState.WARM_RING_MARKER_SIZE, 'AbsTol', 1e-12);
+end
+
+function test_abvfrz_phase_scatter_render_now_controls(tc)
+    % render_now on the phase scatter: AboveFreezing and the warm-ring row
+    % show; with AboveFreezing checked Wet / Cold are disabled and Warm
+    % rings needs a ticked sensor (the entry resets the temperature boxes).
+    V = abvfrz_wr_viewer(tc);
+    cleanup = onCleanup(@() delete(V.fig));
+    V.dd_plot.Value = 'L1: Within-run phase scatter';
+    V.CB.render_now(V);
+    verifyTrue(tc, logical(V.cb_abvfrz.Visible));
+    verifyTrue(tc, logical(V.cb_abvfrz.Enable));
+    verifyTrue(tc, logical(V.warmring_row.Visible));
+    verifyFalse(tc, logical(V.cb_wetsnow.Enable));
+    verifyFalse(tc, logical(V.cb_warmring.Enable));
+    V.cb_airtc.Value = true;
+    V.CB.render_now(V);
+    verifyTrue(tc, logical(V.cb_warmring.Enable));
+    verifyEqual(tc, wr_rings(V), tc.TestData.t0 + hours(2));
 end

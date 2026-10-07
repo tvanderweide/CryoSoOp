@@ -1,4 +1,4 @@
-%% BrundageSoOp.m — main entry SCRIPT for Brundage SoOp post-processing.
+%% CryoSoOp.m — main entry SCRIPT for Brundage SoOp post-processing.
 % Detects Borah/local and batch/GUI modes; reruns append only new files.
 % Configuration details: docs/config-reference.md.
 % Author: Thomas Van Der Weide
@@ -133,7 +133,9 @@ cfg.use_gpu      = false;       % use CPU parfor
 
 % --- RFI excision (off by default; bands from compute_rfi_spectrum) ---
 % Each method writes a separate product set; downstream stages process each set.
-cfg.rfi_methods = {'notch_interp'};
+% Empty leaves only the base set. Add 'notch_interp' once
+% cfg.rfi_bands_file exists; with no bands a notch pass duplicates the base.
+cfg.rfi_methods = {};
 % Set false to leave the base ('none') product set unchanged.
 update_base = true;
 if update_base, cfg.rfi_methods = [{'none'}, cfg.rfi_methods]; end
@@ -172,6 +174,10 @@ cfg.muos_bands = 1e6 * [ ...
     370.20, 374.80;   % MUOS ch3 (center 372.5)
     375.20, 379.80];  % MUOS ch4 (center 377.5)
 cfg.rfi_apply_calib  = true;       % apply excision to calibration captures
+% Band-matched calibration quality gates (compute_calib *_fd / *_fd_muos
+% columns; a failing band is written NaN). Both dimensionless.
+cfg.calib_bm_min_kappa = 2;        % min P_NS/P_L in band (Brundage season: 6.5-33)
+cfg.calib_bm_min_rho_l = 0.05;     % min load correlation |C_RDL|/sqrt(P_DL*P_RL) (season >= 0.145)
 % Seed values for the viewer RFI explorer; tune there and export to rfi_bands.csv.
 cfg.rfi_excess_db    = 3;          % flag bins this many dB above the smoothed PSD envelope
 cfg.rfi_sk_threshold = 50;        % also flag bins with spectral kurtosis >= this (bursty RFI)
@@ -197,12 +203,12 @@ cfg.sigma0_cal_max_age_hr = 1;         % maximum calibration age (h)
 cfg.sigma0_corr_family    = 'fd_muos'; % correlation family for L1 amplitude and L2 phase
 
 %% Processing toggles
-% Process on the HPC by default; set toggles manually for local runs.
-run_L1    = on_hpc;
-run_calib = on_hpc;
-run_snr   = false;   % needs the L1 CSV; run after the first full L1 pass
+% L1, calib and SNR run on both platforms; later stages stay off.
+run_L1    = false;
+run_calib = false;
+run_snr   = false;    % reads the L1 CSV written earlier in the same pass
 run_satid = false;    % compare_sat_candidates: produces sat_candidates_corrected.csv
-run_L2    = false;    % needs cfg.elev_table for the CONFIRMED satellite
+run_L2    = false;    % needs cfg.elev_table for the CONFIRMED satellite, spanning the captures
 run_rfi   = false;   % compute_rfi_spectrum: season RFI diagnostic + proposed bands
 run_sigma0 = false;  % compute_sigma0: needs L1 channel-power columns + L2 + calib in each method dir
 

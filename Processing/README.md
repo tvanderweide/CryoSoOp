@@ -11,7 +11,7 @@ inspection.
 Run the entry script in MATLAB:
 
 ```matlab
-BrundageSoOp
+CryoSoOp
 ```
 
 It detects its runtime context automatically and behaves accordingly:
@@ -23,19 +23,19 @@ It detects its runtime context automatically and behaves accordingly:
 | MATLAB GUI on a local PC | Interactive viewer; processing toggles exist but default off |
 
 Every stage checks its own existing output and appends only new work, so
-re-running `BrundageSoOp` costs nothing beyond whatever is actually new — it
+re-running `CryoSoOp` costs nothing beyond whatever is actually new — it
 is always safe to re-run.
 
 ### Data and output paths
 
 Point `cfg.data_dir` at your raw-capture root and `cfg.out_dir` at the
-product directory near the top of `BrundageSoOp.m`; both layouts described
+product directory near the top of `CryoSoOp.m`; both layouts described
 under [Dual-format support](#dual-format-support-legacy-flat-vs-cryosoop-per-run)
 are discovered automatically from `cfg.data_dir`.
 
 ### Processing toggles
 
-Near the top of `BrundageSoOp.m`, seven toggles gate the pipeline stages
+Near the top of `CryoSoOp.m`, seven toggles gate the pipeline stages
 (`run_L1`, `run_calib`, `run_snr`, `run_satid`, `run_L2`, `run_rfi`,
 `run_sigma0`); set them to match the stages you need. A full local pass
 against an external data drive reads the whole capture set (hundreds of GB
@@ -51,7 +51,7 @@ points at. To inspect an excised product set instead of the base one, point
 
 Everything site-, machine-, and season-specific — including the SDR /
 correlation constants — lives in **one file:
-[`site_config.json`](site_config.json)** (read by `BrundageSoOp.m` and
+[`site_config.json`](site_config.json)** (read by `CryoSoOp.m` and
 `tools/make_muos_elevation.py`, so site coordinates and season dates cannot
 drift between the two). A pre-seeded starter for the CSSL deployment is
 provided as [`site_config_CSSL.json`](site_config_CSSL.json) — fill in the
@@ -60,7 +60,7 @@ site's copy under another name). Checklist:
 
 1. **Edit `site_config.json`** —
    - `paths.local` / `paths.hpc`: data root, stable-inputs dir, and dated
-     output root for each machine you run on (`BrundageSoOp.m` picks the
+     output root for each machine you run on (`CryoSoOp.m` picks the
      block automatically).
    - `site`: name, antenna `lat`/`lon`/`alt_m` (WGS84 ellipsoidal, at the
      antenna phase center), `tower_h_m`, `capture_tz`, and the antenna
@@ -191,7 +191,7 @@ before debugging a mismatch:
 
 ```
 Processing/
-  BrundageSoOp.m          entry script (run this)
+  CryoSoOp.m          entry script (run this)
   soop_setup_paths.m      path setup (idempotent; called first by the entry)
   soop_run_pipeline.m     parpool sizing + stage dispatch + per-method downstream loop
   stages/                 one file per processing stage (see below)
@@ -212,7 +212,11 @@ Dispatched in order by `soop_run_pipeline`:
    peak lag/amplitude/phase (time- and frequency-domain) per capture.
 2. **compute_calib** pairs no-load/load calibration captures and derives
    receiver-chain calibration terms (gains, noise powers, correlation
-   coefficients).
+   coefficients). It also passes each pair through compute_L1's Signal
+   operator (Hann segments, the signal `rfi_bands`, full-band / MUOS bins) to
+   write band-matched `kappa_`, `GPL_De_`, `GPL_Re_`, `P_DN_`, `P_RN_` columns
+   (suffix `_fd` / `_fd_muos`, ADC² in L1 units) for the calibrated power
+   ratio, and records that operator in `BrundageSoOp_calib_bandmatch.json`.
 3. **compute_rfi_spectrum** — season-wide diagnostic: aggregates PSD,
    spectral occupancy, spectral kurtosis, and inter-channel coherence across
    sample captures, and proposes RFI excision bands. Runs once per dataset —
@@ -277,6 +281,72 @@ opened. `Wet snowfall` and `Cold snowfall` shade the times SWE and snow depth
 are both rising (rain absorbed by the pack raises SWE only) with air
 temperature within ±1 °C or below −1 °C (the `SNOWFALL_*` constants in
 `viewer/SoopViewerState.m`).
+
+The top-row `AboveFreezing` box works on both within-run views. Tick one or both
+temperature boxes to choose the sensors. Every panel is then shaded orange over
+the times any chosen sensor reads above 0 °C, and the temperature panel keeps its
+lines. The side-panel `AboveFreezing - Warm-run rings` box (on by default) also
+draws an open black ring around each plotted run whose nearest finite reading
+from a chosen sensor, within ±35 min of the run's plotted time, is above 0 °C.
+Points keep their hour or SNR colors, and the legend's hour toggle also hides
+that hour's rings. Sensor eligibility and the ring match use the full weather
+record, so changing the date range never reclassifies a run. While
+`AboveFreezing` is checked, `Wet snowfall` and `Cold snowfall` are disabled and
+draw nothing. Their ticks are kept and return when it is unchecked. The
+threshold and window are the `ABOVE_FREEZING_*` constants in
+`viewer/SoopViewerState.m`.
+
+`L1: Reflected/direct power ratio` plots one point per run: the median of the
+run's linear capture ratios, shown as `10*log10(median(r))`, as one series per
+run-start hour (capture clock). The side-panel `Ratio` dropdown selects:
+
+- `Raw P_R/P_D` — total processed channel power from the L1 `pow_ch1_*` /
+  `pow_ch0_*` columns: `r = P_R / P_D`. It includes receiver noise and the
+  ratio of the two chains' gains.
+- `Gain-corrected` — the raw ratio with the chain gain ratio removed, receiver
+  noise kept: `r = (P_R / P_D) * (GPL_De / GPL_Re)`. It needs the run's
+  calibration but not the direct-SNR guard.
+- `Calibrated S_R/S_D` — receiver noise subtracted and chain gains removed with
+  the run's band-matched calibration (Eqs. 31-36 of the processing equations
+  applied in the L1 operator's band):
+  `r = ((P_R - P_RN) / GPL_Re) / ((P_D - P_DN) / GPL_De)`.
+- `All` — the three as stacked panels on one time axis (raw, gain-corrected,
+  calibrated).
+
+Calibration comes from the capture's own run only: the same `session_id` for
+run-folder data, the same gap-defined run (gaps > 20 min,
+`POWRATIO_CAL_RUN_GAP_MIN`) for legacy flat data, none for an `unknown`
+session. Each calibration column is the median over the run's usable pairs
+(not overflow-flagged; finite, `GPL_* > 0`, `P_DN > 0`, `P_RN >= 0`). A capture
+contributes when its direct excess SNR `10*log10((P_D - P_DN)/P_DN)` is at least
+`POWRATIO_MIN_DSNR_DB` (0 dB). Captures whose reflected excess `P_R - P_RN` is
+zero or negative are kept, so low reflected SNR does not bias the median up; a
+run whose median is <= 0 cannot be drawn in dB and is counted in the panel
+note. Gain-corrected and calibrated output need the band-matched calib columns and
+`BrundageSoOp_calib_bandmatch.json`. It is unavailable when the L1 product's
+operator manifest (`BrundageSoOp_L1_operator.json`, written by compute_L1 or by
+`write_l1_operator_manifest` for older products) differs, or when the L1 product
+is gated. Without an L1 manifest it is drawn with an "unverified" note.
+
+The gain ratio `GPL_Re/GPL_De` comes from the NL − L power difference of each
+channel. The load alone cannot separate a channel's gain from its receiver
+noise. The calibrated ratio is a ratio of receiver-input powers. It still includes
+antenna and background noise, such as ground thermal emission seen by the
+reflected antenna, so it is not a coherent reflectivity. It assumes the
+receiver noise in the Signal state equals that in the load state, scalar chain
+gains over the band, and ungated L1.
+
+The side-panel `Run hours` checkboxes choose which collections are plotted:
+one per scheduled hour (00:00-22:00) plus `Off-schedule` for runs starting at
+any other hour, with `All` / `None`. Clicking a legend entry temporarily hides
+or shows that hour on every ratio panel. Phase domain `Frequency - MUOS band`
+selects the MUOS sub-channel powers and calibration; every other choice uses
+the full band. The view shares the within-run filters, `Min captures/run`
+(counting each panel's own valid captures), weather panels and snowfall
+shading. The side-panel `IQR per run` box adds error bars from the 25th to
+the 75th percentile of the linear capture ratios, shown in dB. They show the
+within-run spread, not the uncertainty of the median. A lower quartile <= 0 is
+drawn to the axis floor and marked with a downward triangle.
 
 On the wrapped and unwrapped `L2: Candidates` plots, `AboveFreezing` can be
 combined with the side-panel `AboveFreezing - Nearest` option after enabling

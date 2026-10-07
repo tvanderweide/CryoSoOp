@@ -1,5 +1,5 @@
 {
-  "about": "Per-site / per-machine settings for the Processing pipeline. THE ONE FILE to edit when deploying at a new site (see README.md 'Deploying at a new site'). Read by BrundageSoOp.m (jsondecode) and tools/make_muos_elevation.py; field rationale in docs/config-reference.md. Science parameters stay in BrundageSoOp.m.",
+  "about": "Per-site / per-machine settings for the Processing pipeline. THE ONE FILE to edit when deploying at a new site (see README.md 'Deploying at a new site'). Read by CryoSoOp.m (jsondecode) and tools/make_muos_elevation.py; field rationale in docs/config-reference.md. Science parameters stay in CryoSoOp.m.",
   "site": {
     "name": "Brundage",
     "lat": 44.99908744,

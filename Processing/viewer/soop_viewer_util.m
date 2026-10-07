@@ -3,11 +3,11 @@ function U = soop_viewer_util()
 % handles (same idiom as rfi_excise/BrundageSoOp_fun); each takes V first
 % (except pure helpers style_legend/wrap_deg/domain_color/plot_uses_*/tcol/
 % parse_tod/tod_daily_idx/tod_run_idx/circ_median_grp/nearest_above_freezing/
-% phoff_measure/phoff_prep/phoff_title/freeze_spans/
+% phoff_measure/phoff_prep/phoff_title/freeze_spans/abvfrz_sensors/abvfrz_level/
 % wx_axis_cfg/wx_axes_plan/snrcut_usable/snrcut_apply/snrcut_start/snrrel_keep/
 % empty_stage_msg/wx_temp_labels/
 % swe_per_fringe_mm/fringe_pick/fringe_latch/theory_overlay/unwrap_deg/
-% is_cand_kind/hour_bins/style_factors/style_apply/src_desc/open_fun).
+% is_cand_kind/is_wr_kind/hour_bins/style_factors/style_apply/src_desc/open_fun).
     U.range_bounds = @range_bounds;
     U.apply_overrides = @apply_overrides;
     U.style_legend = @style_legend;
@@ -44,6 +44,8 @@ function U = soop_viewer_util()
     U.freeze_spans = @freeze_spans;
     U.snowfall_mask = @snowfall_mask;
     U.snowfall_usable = @snowfall_usable;
+    U.abvfrz_sensors = @abvfrz_sensors;
+    U.abvfrz_level = @abvfrz_level;
     U.wx_axis_cfg = @wx_axis_cfg;
     U.wx_axes_plan = @wx_axes_plan;
     U.snrcut_usable = @snrcut_usable;
@@ -72,6 +74,7 @@ function U = soop_viewer_util()
     U.theory_overlay = @theory_overlay;
     U.unwrap_deg = @unwrap_deg;
     U.is_cand_kind = @is_cand_kind;
+    U.is_wr_kind = @is_wr_kind;
     U.hour_bins = @hour_bins;
     U.style_factors = @style_factors;
     U.style_apply = @style_apply;
@@ -216,6 +219,9 @@ function style_legend(lg, fsleg, loc)
     % font: the icon grows with the text without enlarging the plotted data.
     % Idempotent — proxies are tagged 'legendproxy' and cleared each call, so
     % repeated style changes (and the re-entrant overlay legend) don't stack.
+    % Each proxy's UserData holds the data series it stands for, and the
+    % legend's ItemHitFcn and NumColumns carry over, so an interactive or
+    % multi-column legend keeps its behavior and shape after the rebuild.
     src = lg.PlotChildren;
     if isempty(src), lg.FontSize = fsleg; return; end
     ax = ancestor(src(1), 'axes');
@@ -242,14 +248,20 @@ function style_legend(lg, fsleg, loc)
     % Snapshot each entry's style BEFORE deleting prior proxies (src may be
     % last call's proxies, which the delete below would invalidate).
     col = cell(1,n); ls = cell(1,n); lw = zeros(1,n);
-    mk  = cell(1,n); mfc = cell(1,n);
+    mk  = cell(1,n); mfc = cell(1,n); tgt = cell(1,n); vis = cell(1,n);
     for j = 1:n
         col{j} = src(j).Color;       ls{j}  = src(j).LineStyle;
         lw(j)  = src(j).LineWidth;   mk{j}  = src(j).Marker;
         mfc{j} = src(j).MarkerFaceColor;
+        if strcmp(src(j).Tag, 'legendproxy'), tgt{j} = src(j).UserData;
+        else, tgt{j} = src(j);
+        end
+        vis{j} = src(j).Visible;
     end
+    hitfcn = lg.ItemHitFcn;
+    ncol = lg.NumColumns;
 
-    delete(findobj(ax, 'Tag', 'legendproxy'));
+    delete(findall(ax, 'Tag', 'legendproxy'));   % proxies are hidden handles
     was_held = ishold(ax);
     hold(ax, 'on');
     proxies = gobjects(1, n);
@@ -262,11 +274,13 @@ function style_legend(lg, fsleg, loc)
         proxies(j) = plot(ax, NaN, NaN, 'Tag', 'legendproxy', ...
             'Color', col{j}, 'LineStyle', ls{j}, 'LineWidth', lw(j), ...
             'Marker', mk{j}, 'MarkerSize', msz, 'MarkerFaceColor', mfc{j}, ...
-            'HandleVisibility', 'off');
+            'HandleVisibility', 'off', 'UserData', tgt{j}, 'Visible', vis{j});
     end
     if ~was_held, hold(ax, 'off'); end
 
     lg2 = legend(ax, proxies, strs(1:n), 'Interpreter', interp);
+    lg2.ItemHitFcn = hitfcn;
+    lg2.NumColumns = ncol;
     lg2.FontSize = fsleg;
     lg2.ItemTokenSize = round([30 18] * fsleg / 10);   % stretch line sample + row too
     if strcmp(loc, 'none')
@@ -441,7 +455,7 @@ function tf = plot_uses_domain(kind)
     domain_plots = { ...
         'L1: Phase time series', 'L1: Amplitude time series', ...
         'L1: Phase vs SNR scatter', 'L1: Diurnal phase pattern', ...
-        'L1: Within-run phase scatter'};
+        'L1: Within-run phase scatter', 'L1: Reflected/direct power ratio'};
     tf = any(strcmp(kind, domain_plots)) || is_cand_kind(kind) ...
          || startsWith(kind, 'L2: Diurnal');
 end
@@ -453,6 +467,15 @@ function tf = is_cand_kind(kind)
 % dispatch, side-panel control visibility, and the Phase-domain gating from
 % ever disagreeing.
     tf = startsWith(kind, 'L2: Candidates') || strcmp(kind, 'L2: Sensor data');
+end
+
+
+function tf = is_wr_kind(kind)
+% The within-run views: one point per 2-hourly collection run, sharing the
+% run filters, weather panels and snowfall shading (render_wrscatter). One
+% predicate keeps render dispatch and side-panel visibility in agreement.
+    tf = any(strcmp(kind, {'L1: Within-run phase scatter', ...
+                           'L1: Reflected/direct power ratio'}));
 end
 
 
@@ -1139,6 +1162,41 @@ function ok = snowfall_usable(WX)
     has = @(c) ismember(c, WX.Properties.VariableNames) && any(isfinite(WX.(c)));
     ok = ~isempty(WX) && istable(WX) && has('airtc_c') && ...
          has('swe_mm') && has('depth_m');
+end
+
+
+function [sel, cols] = abvfrz_sensors(WX, ticked)
+% Within-run AboveFreezing sensor eligibility over the FULL weather table:
+% sel(k) is true when ticked(k) is set (row-1 boxes, order AirTC, Temp_C)
+% and column cols{k} exists with at least one finite sample. Bands, warm-run
+% rings, their legend names and the Warm rings Enable state all use this
+% mask, so a date range never changes which sensors classify a run.
+    cols = {'airtc_c', 'temp_c'};
+    sel = false(1, 2);
+    if isempty(WX) || ~istable(WX), return; end
+    for k = 1:2
+        sel(k) = logical(ticked(k)) && ismember(cols{k}, WX.Properties.VariableNames) && ...
+                 isnumeric(WX.(cols{k})) && any(isfinite(WX.(cols{k})));
+    end
+end
+
+
+function y = abvfrz_level(WX, sel, threshold_c)
+% Per-sample AboveFreezing band level from the eligible sensors sel
+% (abvfrz_sensors order): the warmest finite selected temperature minus
+% threshold_c (deg C), so freeze_spans' strict y > 0 means warmer than the
+% threshold. Non-finite readings (NaN, +-Inf) count as missing, so one bad
+% sensor never vetoes the other; a row with no finite selected reading is
+% NaN and breaks the band.
+    cols = {'airtc_c', 'temp_c'};
+    Tm = nan(height(WX), nnz(sel));
+    ks = find(sel);
+    for j = 1:numel(ks)
+        x = double(WX.(cols{ks(j)}));
+        x(~isfinite(x)) = NaN;
+        Tm(:, j) = x(:);
+    end
+    y = max(Tm, [], 2, 'omitnan') - threshold_c;
 end
 
 

@@ -118,7 +118,7 @@ function compute_L1(cfg)
         if ~isfield(cfg, 'overflow_file')
             fprintf(['[L1] WARNING: cfg.overflow_file not set — overflow_flag will ' ...
                      'be 0 for all rows. Add cfg.overflow_file = fullfile(cfg.out_dir, ' ...
-                     '''overflow_timestamps.txt'') to BrundageSoOp.m.\n']);
+                     '''overflow_timestamps.txt'') to CryoSoOp.m.\n']);
         else
             fprintf(['[L1] WARNING: overflow file not found (%s) — overflow_flag will ' ...
                      'be 0 for all rows.\n'], cfg.overflow_file);
@@ -239,6 +239,7 @@ function compute_L1(cfg)
     for mi = 1:nM
         dm = fileparts(out_sig{mi});
         if ~isfolder(dm), mkdir(dm); end
+        write_operator_manifest(dm, out_sig{mi}, cfg, methods{mi});
     end
 
     % --- Precompute the shared correlation window ---
@@ -310,6 +311,33 @@ function compute_L1(cfg)
     end
 
     fprintf('[L1] Complete. Results → %s\n', strjoin(string(out_sig), ', '));
+end
+
+
+% =========================================================================
+function write_operator_manifest(dm, sig_csv, cfg, method)
+% Record the Signal operator behind this method's channel powers
+% (operator_manifest). A new product gets a fresh manifest; appending under a
+% different operator marks the manifest mixed_operator; an existing product
+% without a manifest stays unrecorded (write_l1_operator_manifest attests it).
+    O = operator_manifest();
+    mp = fullfile(dm, O.L1_NAME);
+    m = O.build(cfg, method, 'compute_L1');
+    prev = O.read(mp);
+    if ~isfile(sig_csv)
+        O.write(mp, m);
+    elseif ~isempty(prev)
+        d = O.compare(m, prev, {'gating_toggle'});
+        mixed = isfield(prev, 'mixed_operator') && isequal(logical(prev.mixed_operator), true);
+        if ~isempty(d) || mixed
+            prev.mixed_operator = true;
+            O.write(mp, prev);
+            if ~isempty(d)
+                fprintf(['[L1] WARNING: %s appended under a different operator (%s) — ' ...
+                         'manifest marked mixed_operator.\n'], sig_csv, strjoin(d, ', '));
+            end
+        end
+    end
 end
 
 
