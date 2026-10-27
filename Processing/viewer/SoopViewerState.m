@@ -21,6 +21,10 @@ classdef SoopViewerState < handle
         % Within-run views: warm-run ring MarkerSize (pt) at Pt x1; scales
         % with Pt x like the run points it encircles.
         WARM_RING_MARKER_SIZE = 8;
+        % Subplot legends: Tag that marks them (U.mark_sublegend) and the Sub leg
+        % font-size default (pt), equal to the main Legend default.
+        SUBLEGEND_TAG = 'soop_sublegend';
+        SUBLEGEND_FONT_PT = 22;
         % SnowTemp - Nearest: match tolerance for pairing a kept capture with a
         % DTC profile, sized for the station's 15-minute logging cadence. Held
         % separately from the AboveFreezing window so the two features stay
@@ -55,17 +59,29 @@ classdef SoopViewerState < handle
         WRSCATTER_MIN_CAPTURES = 10;
         % Within-run scatter: Pt x value applied when the view is opened.
         WRSCATTER_PT_SCALE = 3;
-        % Power-ratio view: scheduled run-start hours (capture clock) offered
-        % as hour-selection checkboxes; any other hour is 'Off-schedule'.
-        POWRATIO_SCHED_HOURS = 0:2:22;
+        % Power-ratio view: run-start hours (capture clock) offered as
+        % hour-selection checkboxes, one per hour of the day.
+        POWRATIO_HOURS = 0:23;
         % Power-ratio view: side-panel height (px) of the ratio-mode +
-        % hour-selection block (6 lines of 22 px + 2 px spacing); 0 on every
-        % other view.
-        POWRATIO_HRSEL_PX = 142;
-        % Power-ratio view, calibrated S_R/S_D: minimum direct-channel excess
-        % SNR 10*log10((P_D - P_DN)/P_DN) (dB) a capture needs. 0 dB keeps
-        % captures whose direct signal is at least the receiver noise (the
-        % Brundage direct DSNR median is ~4.8 dB).
+        % hour-selection block (5 lines of 22 px, the 8-line hour grid of
+        % 190 px, 2 px spacing); 0 on every other view.
+        POWRATIO_HRSEL_PX = 310;
+        % Power-ratio view, On-schedule button: an hour is on schedule when it
+        % has runs on at least this fraction of the busiest hour's days.
+        POWRATIO_ON_SCHEDULE_FRAC = 0.5;
+        % Power-ratio view, separate Raw P_D / P_R panels in dBFS: 0 dBFS is a
+        % full-scale complex tone on the int16 I/Q samples (|x|^2 = 32767^2
+        % counts^2), and the L1 powers are divided by the Hann window's mean
+        % square (3/8, compute_L1's window) so the level is the unwindowed
+        % signal's.
+        POWRATIO_FS_COUNTS = 32767;
+        POWRATIO_WINDOW_MS = 3/8;
+        % Power-ratio view, calibrated S_R/S_D: default of the side-panel
+        % minimum direct-channel excess SNR 10*log10((P_D - P_DN)/P_DN) (dB) a
+        % capture needs. 0 dB keeps captures whose direct excess is at least
+        % the receiver noise. On the Brundage season the median is ~4.5 dB;
+        % captures below 0 dB sit ~4 dB from their run's median ratio, those
+        % at 0-3 dB within ~0.4 dB.
         POWRATIO_MIN_DSNR_DB = 0;
         % Power-ratio view: gap (min) splitting legacy-flat captures and
         % calibration pairs into runs for the calibration join (compute_calib
@@ -175,6 +191,9 @@ classdef SoopViewerState < handle
         sp_fs_legend
         sp_fs_tick
         dd_legend
+        sp_fs_sublegend
+        dd_sublegend
+        sublegend_row
         sw_units
         units_row
         sw_gain
@@ -220,10 +239,12 @@ classdef SoopViewerState < handle
         cb_runsd
         wind_row
         dd_prmode
+        cb_prsplit
+        sp_dsnr
         cb_hrsel
-        cb_hrsel_off
         btn_hrsel_all
         btn_hrsel_none
+        btn_hrsel_sched
         hrsel_row
         cb_ovf
         ovf_row

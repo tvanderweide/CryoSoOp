@@ -277,7 +277,18 @@ than `Min captures/run` are hidden. The points can be colored by run start hour 
 by median run SNR. The top-row Snow depth, SWE and temperature boxes, plus the
 side-panel `Wind speed` box (`cfg.wx_wind_col`), add stacked weather-station
 panels on a linked time axis; they start unticked each time the view is
-opened. `Wet snowfall` and `Cold snowfall` shade the times SWE and snow depth
+opened. The top-row `SnowTemp` box adds the Digital Temperature Cable
+thermograph as the bottom panel, drawn as the continuous field described under
+the candidates view below, with the SNOdar snow surface and the `SnowTemp scale`
+colorbar limits. If the range has no renderable profiles, the panel shows the
+reason instead. `SnowTemp - SoilMoisture` adds the SoilVUE overlay described
+under the candidates view below to that panel, on its own right ruler; it is
+enabled only while `SnowTemp` is on and the rod geometry is configured.
+The side-panel `Sub leg` row sets the font size and placement of these
+lower-panel legends (temperature, soil moisture) apart from the main
+`Legend` row; `same as Legend` follows the main placement and `none` hides
+them. It is enabled only while the plot has such a legend.
+`SnowTemp - Nearest` stays a candidates-view option. `Wet snowfall` and `Cold snowfall` shade the times SWE and snow depth
 are both rising (rain absorbed by the pack raises SWE only) with air
 temperature within ±1 °C or below −1 °C (the `SNOWFALL_*` constants in
 `viewer/SoopViewerState.m`).
@@ -285,7 +296,7 @@ temperature within ±1 °C or below −1 °C (the `SNOWFALL_*` constants in
 The top-row `AboveFreezing` box works on both within-run views. Tick one or both
 temperature boxes to choose the sensors. Every panel is then shaded orange over
 the times any chosen sensor reads above 0 °C, and the temperature panel keeps its
-lines. The side-panel `AboveFreezing - Warm-run rings` box (on by default) also
+lines. The side-panel `AboveFreezing - Warm-run rings` box (off by default) also
 draws an open black ring around each plotted run whose nearest finite reading
 from a chosen sensor, within ±35 min of the run's plotted time, is above 0 °C.
 Points keep their hour or SNR colors, and the legend's hour toggle also hides
@@ -298,7 +309,9 @@ threshold and window are the `ABOVE_FREEZING_*` constants in
 
 `L1: Reflected/direct power ratio` plots one point per run: the median of the
 run's linear capture ratios, shown as `10*log10(median(r))`, as one series per
-run-start hour (capture clock). The side-panel `Ratio` dropdown selects:
+run-start hour (capture clock). Opening the view selects `Frequency - MUOS
+band` and, when its L1 product exists, the `notch` dataset; both can be changed
+afterwards. The side-panel `Ratio` dropdown selects:
 
 - `Raw P_R/P_D` — total processed channel power from the L1 `pow_ch1_*` /
   `pow_ch0_*` columns: `r = P_R / P_D`. It includes receiver noise and the
@@ -313,20 +326,47 @@ run-start hour (capture clock). The side-panel `Ratio` dropdown selects:
 - `All` — the three as stacked panels on one time axis (raw, gain-corrected,
   calibrated).
 
+All ratio panels share one y-axis: its range covers the run medians of all
+three ratios at the selected hours, plus their quartiles when `IQR` is on,
+whichever mode is shown. Switching modes therefore keeps the scale.
+
+`Separate P_D and P_R panels` replaces the selected ratio's panel with two
+stacked panels: its direct term above its reflected term, each the run median
+in dB. Raw shows `P_D` and `P_R` in dBFS: 0 dBFS is a full-scale complex tone on the
+int16 I/Q samples (`|x|^2 = 32767^2` counts²), with the Hann window's mean
+square (3/8) divided out so the level is the unwindowed signal's
+(`POWRATIO_FS_COUNTS`, `POWRATIO_WINDOW_MS`). Gain-corrected shows
+`P_D / GPL_De` and `P_R / GPL_Re`. Calibrated shows
+`S_D = (P_D - P_DN) / GPL_De` and `S_R = (P_R - P_RN) / GPL_Re`. `GPL_*` is
+in ADC², so the last two pairs are dimensionless. Both panels use exactly the
+captures the ratio would, so their counts and `Min captures/run` match the
+ratio panel. A reflected median <= 0 is counted in the panel note, as for the
+ratio. The option is disabled while `All` is selected.
+
 Calibration comes from the capture's own run only: the same `session_id` for
 run-folder data, the same gap-defined run (gaps > 20 min,
 `POWRATIO_CAL_RUN_GAP_MIN`) for legacy flat data, none for an `unknown`
 session. Each calibration column is the median over the run's usable pairs
-(not overflow-flagged; finite, `GPL_* > 0`, `P_DN > 0`, `P_RN >= 0`). A capture
+(not overflow-flagged; finite, `GPL_* > 0`, `P_DN > 0`, `P_RN >= 0`). Overflow-flagged pairs
+(the calib product's own NL/L `overflow_flag`) are always dropped; the
+`Exclude overflow` checkbox acts only on signal captures. A capture
 contributes when its direct excess SNR `10*log10((P_D - P_DN)/P_DN)` is at least
-`POWRATIO_MIN_DSNR_DB` (0 dB). Captures whose reflected excess `P_R - P_RN` is
+the side-panel `Min direct SNR (dB)` spinner (default 0 dB,
+`POWRATIO_MIN_DSNR_DB`; enabled for Calibrated and All). On the Brundage
+season the direct excess SNR median is about 4.5 dB. Captures below 0 dB
+(about 2 %) sit about 4 dB from their run's median ratio, against about 0.4 dB
+at 0-3 dB, so 0 dB marks where the ratio stops being stable. Captures whose reflected excess `P_R - P_RN` is
 zero or negative are kept, so low reflected SNR does not bias the median up; a
 run whose median is <= 0 cannot be drawn in dB and is counted in the panel
 note. Gain-corrected and calibrated output need the band-matched calib columns and
 `BrundageSoOp_calib_bandmatch.json`. It is unavailable when the L1 product's
 operator manifest (`BrundageSoOp_L1_operator.json`, written by compute_L1 or by
 `write_l1_operator_manifest` for older products) differs, or when the L1 product
-is gated. Without an L1 manifest it is drawn with an "unverified" note.
+is gated. Without an L1 manifest the operators cannot be compared and it is
+drawn as is. The panel notes count, over runs at the ticked `Run hours`, the runs not
+drawn because none of their captures has an own-run calibration (with their
+capture count) and, on Calibrated, the captures below the direct excess SNR
+guard.
 
 The gain ratio `GPL_Re/GPL_De` comes from the NL − L power difference of each
 channel. The load alone cannot separate a channel's gain from its receiver
@@ -337,9 +377,12 @@ receiver noise in the Signal state equals that in the load state, scalar chain
 gains over the band, and ungated L1.
 
 The side-panel `Run hours` checkboxes choose which collections are plotted:
-one per scheduled hour (00:00-22:00) plus `Off-schedule` for runs starting at
-any other hour, with `All` / `None`. Clicking a legend entry temporarily hides
-or shows that hour on every ratio panel. Phase domain `Frequency - MUOS band`
+one per hour of the day (00:00-23:00), each labelled with the number of days
+the loaded L1 product has a run starting at that hour (so unusual collection
+times stand out) and greyed out when it has none, with `All`, `None` and
+`On-schedule`, which ticks only the hours with runs on at least half as many
+days as the busiest hour (`POWRATIO_ON_SCHEDULE_FRAC`).
+Clicking a legend entry temporarily hides or shows that hour on every ratio panel. Phase domain `Frequency - MUOS band`
 selects the MUOS sub-channel powers and calibration; every other choice uses
 the full band. The view shares the within-run filters, `Min captures/run`
 (counting each panel's own valid captures), weather panels and snowfall

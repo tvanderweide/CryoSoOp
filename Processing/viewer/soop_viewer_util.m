@@ -5,12 +5,18 @@ function U = soop_viewer_util()
 % parse_tod/tod_daily_idx/tod_run_idx/circ_median_grp/nearest_above_freezing/
 % phoff_measure/phoff_prep/phoff_title/freeze_spans/abvfrz_sensors/abvfrz_level/
 % wx_axis_cfg/wx_axes_plan/snrcut_usable/snrcut_apply/snrcut_start/snrrel_keep/
-% empty_stage_msg/wx_temp_labels/
+% empty_stage_msg/wx_temp_labels/dtc_colormap/mark_sublegend/legend_style_for/
+% run_hour_days/on_schedule_hours/
 % swe_per_fringe_mm/fringe_pick/fringe_latch/theory_overlay/unwrap_deg/
 % is_cand_kind/is_wr_kind/hour_bins/style_factors/style_apply/src_desc/open_fun).
     U.range_bounds = @range_bounds;
     U.apply_overrides = @apply_overrides;
     U.style_legend = @style_legend;
+    U.mark_sublegend = @mark_sublegend;
+    U.run_hour_days = @run_hour_days;
+    U.l1_hour_days = @l1_hour_days;
+    U.on_schedule_hours = @on_schedule_hours;
+    U.legend_style_for = @legend_style_for;
     U.show_msg = @show_msg;
     U.looks_curve_plot = @looks_curve_plot;
     U.is_compare_mode = @is_compare_mode;
@@ -64,6 +70,7 @@ function U = soop_viewer_util()
     U.soil_color = @soil_color;
     U.soil_linestyle = @soil_linestyle;
     U.dtc_clim = @dtc_clim;
+    U.dtc_colormap = @dtc_colormap;
     U.dtc_clim_order = @dtc_clim_order;
     U.nearest_wx_idx = @nearest_wx_idx;
     U.band_halfwidth = @band_halfwidth;
@@ -199,13 +206,80 @@ function apply_overrides(V)
         end
     end
 
-    % Legend font size + placement + icon scaling (all legends; 'none' hides).
+    % Legend font size + placement + icon scaling ('none' hides): the main
+    % Legend controls, or the Sub leg controls for marked subplot legends.
+    % The Sub leg row is enabled only while the panel holds one.
     lgs = findobj(S.panel, 'Type', 'legend');
-    loc = S.dd_legend.Value;
-    fsleg = S.sp_fs_legend.Value;
+    main = struct('fs', S.sp_fs_legend.Value, 'loc', S.dd_legend.Value);
+    sub  = struct('fs', S.sp_fs_sublegend.Value, 'loc', S.dd_sublegend.Value);
+    is_sub = false(numel(lgs), 1);
     for k = 1:numel(lgs)
+        [fsleg, loc, is_sub(k)] = legend_style_for(lgs(k), main, sub);
         style_legend(lgs(k), fsleg, loc);
     end
+    set([S.sp_fs_sublegend, S.dd_sublegend], 'Enable', ...
+        matlab.lang.OnOffSwitchState(any(is_sub)));
+end
+
+
+function n = run_hour_days(t, grp)
+% Days with at least one run starting at each hour of the day: n(h+1) for
+% hour h = 0..23. t are capture times, grp their run ids (M.run_groups); a
+% run's start is its first capture, binned to the nearest hour (hour_bins)
+% and dated by its start.
+    n = zeros(1, 24);
+    ok = ~isnat(t(:)) & isfinite(grp(:));
+    if ~any(ok), return; end
+    [~, ~, g] = unique(grp(ok));
+    tt = t(:);
+    ts = splitapply(@min, tt(ok), g);
+    hr = hour_bins(ts);
+    day = dateshift(ts, 'start', 'day');
+    for h = 0:23
+        n(h + 1) = numel(unique(day(hr == h)));
+    end
+end
+
+
+function nd = l1_hour_days(V)
+% run_hour_days of the loaded L1 product (all zeros when none is loaded).
+    nd = zeros(1, 24);
+    if ~isempty(V.L1) && istable(V.L1) && height(V.L1) > 0
+        tl = tcol(V.L1);
+        nd = run_hour_days(tl, V.M.run_groups(tl));
+    end
+end
+
+
+function on = on_schedule_hours(nd, frac)
+% On-schedule hours: on(h+1) is true when hour h has runs on at least frac
+% of the days of the busiest hour (nd from run_hour_days). All false when
+% there are no runs.
+    on = nd > 0 & nd >= frac * max(nd);
+end
+
+
+function mark_sublegend(lg)
+% Mark legend lg as a subplot legend: apply_overrides styles it with the
+% Sub leg controls instead of the main Legend controls. Renders call this
+% on the legends of secondary panels (weather tiles, overlays).
+    if ~isempty(lg) && isgraphics(lg)
+        set(lg, 'Tag', SoopViewerState.SUBLEGEND_TAG);
+    end
+end
+
+
+function [fsleg, loc, is_sub] = legend_style_for(lg, main, sub)
+% Font size and placement for legend lg: sub (fs, loc) when lg is marked by
+% mark_sublegend, else main. A sub loc of 'same as Legend' takes main.loc.
+    is_sub = strcmp(lg.Tag, SoopViewerState.SUBLEGEND_TAG);
+    if ~is_sub
+        fsleg = main.fs;  loc = main.loc;
+        return;
+    end
+    fsleg = sub.fs;
+    loc = sub.loc;
+    if strcmp(loc, 'same as Legend'), loc = main.loc; end
 end
 
 
@@ -278,7 +352,9 @@ function style_legend(lg, fsleg, loc)
     end
     if ~was_held, hold(ax, 'off'); end
 
+    tag = lg.Tag;   % a subplot-legend mark survives the rebuild
     lg2 = legend(ax, proxies, strs(1:n), 'Interpreter', interp);
+    lg2.Tag = tag;
     lg2.ItemHitFcn = hitfcn;
     lg2.NumColumns = ncol;
     lg2.FontSize = fsleg;
@@ -1626,6 +1702,15 @@ function v = snrcut_start(cfg)
             v = double(t);
         end
     end
+end
+
+
+function cmap = dtc_colormap()
+% SnowTemp thermograph colormap (256 x 3): cold snow maps blue and near-zero
+% wet/ripe snow maps red. No anchor at 0 C; the color limits place it.
+    anchors = [0.08 0.20 0.70; 0.20 0.70 0.90; 0.98 0.92 0.55; 0.80 0.08 0.08];
+    cmap = interp1(linspace(0, 1, size(anchors, 1)), anchors, ...
+                   linspace(0, 1, 256));
 end
 
 

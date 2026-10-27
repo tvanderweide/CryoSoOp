@@ -282,12 +282,16 @@ function render_wrscatter(V, kind, t0, t1)
 % direct = ch0) at the full-record run start, one series per run-start hour:
 % raw total power P_R/P_D, gain-corrected P_R/P_D (chain gain ratio removed),
 % calibrated S_R/S_D (receiver noise subtracted and gains corrected), each
-% with the run's band-matched calibration, or all three stacked. Runs are identified
+% with the run's band-matched calibration, or all three stacked; a single
+% mode can instead show its direct and reflected terms as two panels over
+% the same captures. Runs are identified
 % on the full L1 table (S.L1); the filters (overflow exclusion, run-relative
 % SNR, SNR cutoff) then drop captures from them without splitting a run, the
 % [t0,t1) captures are kept, and runs keeping fewer than the minimum captures
 % are hidden. Optional stacked weather panels (depth / SWE, temperatures,
-% wind) share the linked time axis, and wet / cold snowfall spans or, taking
+% wind, the DTC snow-temperature thermograph with an optional SoilVUE
+% moisture overlay) share the linked time axis,
+% and wet / cold snowfall spans or, taking
 % priority, AboveFreezing spans of the ticked temperature sensors shade
 % every panel; AboveFreezing can also ring each plotted run whose nearest
 % finite reading is above freezing (points keep their colors).
@@ -322,6 +326,9 @@ function render_wrscatter(V, kind, t0, t1)
         want_raw  = any(strcmp(prmode, {'raw', 'all'}));
         want_gain = any(strcmp(prmode, {'gain', 'all'}));
         want_cal  = any(strcmp(prmode, {'cal', 'all'}));
+        % Separate P_D / P_R panels: one mode at a time (render_now disables
+        % the box under 'All').
+        split = logical(S.cb_prsplit.Value) && ~strcmp(prmode, 'all');
     end
     grp_all = M.run_groups(tcol(L));
     inr = tcol(L) >= t0 & tcol(L) < t1;
@@ -360,39 +367,57 @@ function render_wrscatter(V, kind, t0, t1)
         % and calibrated pass or fail independently. The run start and its hour come from
         % the full L1 record, so a filter or the range edge never moves a run
         % to another hour series.
+        % With split, each mode gives a direct then a reflected panel over
+        % the ratio's own valid captures (same contributors and counts).
+        % Ratio panels share one y-axis across Raw, Gain-corrected and
+        % Calibrated, so all three ratios are built whichever mode is shown
+        % (PR_all) and the range taken from every one of them.
+        share_y = ~split;
+        mk_raw  = want_raw  || share_y;
+        mk_gain = want_gain || share_y;
+        mk_cal  = want_cal  || share_y;
         ng = numel(run_ids);
+        minrun = S.sp_minrun.Value;
         PR = struct('name', {}, 'P', {}, 'keep', {}, 'msg', {}, 'note', {});
-        if want_raw
-            [r, ok] = pr_raw_ratios(T.(pc0), T.(pc1));
-            PR(end+1) = pr_panel('raw', pr_run_stats(r, ok, grp, ng), S.sp_minrun.Value, ...
+        if mk_raw
+            [r, ok, p0v, p1v] = pr_raw_ratios(T.(pc0), T.(pc1));
+            % Split panels show the channel powers in dBFS (ratios unaffected).
+            p_fs = C.POWRATIO_WINDOW_MS * C.POWRATIO_FS_COUNTS^2;   % ADC counts^2
+            p0v = p0v / p_fs;  p1v = p1v / p_fs;
+            PR = pr_add(PR, 'raw', {r, p0v, p1v}, ok, grp, ng, minrun, split, ...
                 sprintf(['No usable %s channel powers (finite, positive %s and %s) ' ...
                          'in the captures passing the filters.'], band_lab, pc0, pc1), {}, ...
                 ['usable ' band_lab ' channel powers']);
         end
-        if want_gain || want_cal
-            Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab);
+        if mk_gain || mk_cal
+            Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab, S.sp_dsnr.Value);
         end
-        if want_gain
+        if mk_gain
             if isempty(Q.msg)
-                PR(end+1) = pr_panel('gain', pr_run_stats(Q.rg, Q.okg, grp, ng), ...
-                    S.sp_minrun.Value, sprintf(['No captures with usable %s channel powers ' ...
-                    'and a usable calibration from their own run.'], band_lab), Q.note_g, ...
+                PR = pr_add(PR, 'gain', {Q.rg, Q.gd, Q.gr}, Q.okg, grp, ng, minrun, split, ...
+                    sprintf(['No captures with usable %s channel powers ' ...
+                    'and a usable calibration from their own run.'], band_lab), {}, ...
                     ['usable ' band_lab ' gain-corrected ratios']);
             else
-                PR(end+1) = pr_panel('gain', [], S.sp_minrun.Value, ...
+                PR = pr_add(PR, 'gain', {}, [], grp, ng, minrun, split, ...
                     strrep(Q.msg, 'Calibrated:', 'Gain-corrected:'), {}, '');
             end
         end
-        if want_cal
+        if mk_cal
             if isempty(Q.msg)
-                PR(end+1) = pr_panel('cal', pr_run_stats(Q.r, Q.ok, grp, ng), S.sp_minrun.Value, ...
+                PR = pr_add(PR, 'cal', {Q.r, Q.sd, Q.sr}, Q.ok, grp, ng, minrun, split, ...
                     sprintf(['No captures with a usable %s calibration from their own ' ...
                              'run and direct excess SNR >= %g dB.'], band_lab, ...
-                             C.POWRATIO_MIN_DSNR_DB), Q.note, ...
+                             S.sp_dsnr.Value), {}, ...
                     ['usable ' band_lab ' calibrated ratios']);
             else
-                PR(end+1) = pr_panel('cal', [], S.sp_minrun.Value, Q.msg, {}, '');
+                PR = pr_add(PR, 'cal', {}, [], grp, ng, minrun, split, Q.msg, {}, '');
             end
+        end
+        PR_all = PR;
+        if share_y
+            shown = {'raw', 'gain', 'cal'};
+            PR = PR(ismember({PR.name}, shown([want_raw want_gain want_cal])));
         end
         if all(~cellfun(@isempty, {PR.msg}))
             show_msg(strjoin({PR.msg}, newline));
@@ -438,6 +463,7 @@ function render_wrscatter(V, kind, t0, t1)
         TW = table();
     end
     fin = @(c) has_wx(c) && ~isempty(TW) && any(isfinite(TW.(c)));
+    fin_any = @(c) has_wx(c) && ~isempty(TW) && any(isfinite(TW.(c)), 'all');
     show_dep  = S.cb_depth.Value && fin('depth_m');
     show_swe  = S.cb_swe.Value   && fin('swe_mm');
     show_air  = S.cb_airtc.Value && fin('airtc_c');
@@ -459,6 +485,26 @@ function render_wrscatter(V, kind, t0, t1)
     if show_dep || show_swe, tiles{end+1} = 'snow'; end
     if show_air || show_tmp, tiles{end+1} = 'temp'; end
     if show_wind,            tiles{end+1} = 'wind'; end
+    % SnowTemp: DTC thermograph tile (2 layout rows, bottom of the stack).
+    % Requested by the box alone, so a range without renderable profiles
+    % still shows the tile with the reason.
+    show_snowtemp = logical(S.cb_snowtemp.Value);
+    if show_snowtemp, tiles{end+1} = 'snowtemp'; end
+    tile_span = 1 + strcmp(tiles, 'snowtemp');
+    n_wx_rows = sum(tile_span);
+    DTC = struct('ok', false, 'why', '');
+    if show_snowtemp
+        if ~(has_wx('dtc_c') && has_wx('depth_m')) || isempty(TW)
+            DTC.why = 'No weather records with DTC and snow depth in this date range.';
+        else
+            DTC = V.U.dtc_thermograph(tcol(TW), TW.depth_m, TW.dtc_c, V.cfg);
+        end
+    end
+    % SoilMoisture overlays the SnowTemp tile; the render re-checks the
+    % callbacks' Enable predicate, so a checked-but-disabled box is inert.
+    soil_on = show_snowtemp && logical(S.cb_soilvwc.Value) && ...
+              V.U.soil_usable(WX, V.cfg) && fin_any('soil_vwc');
+    axV = gobjects(0);
 
     % Shading spans from the FULL weather table (the centered accumulation
     % window stays valid at the range edges), clipped to the range.
@@ -506,16 +552,29 @@ function render_wrscatter(V, kind, t0, t1)
         % every panel carries every selected hour so one legend on the top
         % panel toggles the hour on all of them.
         hr_run = V.U.hour_bins(t_run);
-        hsel = pr_hour_pick(hr_run, [S.cb_hrsel.UserData], ...
-                            [S.cb_hrsel.Value], S.cb_hrsel_off.Value);
+        hsel = pr_hour_pick(hr_run, [S.cb_hrsel.UserData], [S.cb_hrsel.Value]);
         pick = keep & hsel;
+        % Calibration notes count only the captures of runs at the selected
+        % run-start hours.
+        if (mk_gain || mk_cal) && isempty(Q.msg)
+            [note_c, note_g] = pr_cal_notes(Q, hsel(grp), grp);
+            for ip = 1:numel(PR)
+                if isempty(PR(ip).P), continue; end   % calibration unavailable
+                if startsWith(PR(ip).name, 'cal'), PR(ip).note = note_c; end
+                if startsWith(PR(ip).name, 'gain'), PR(ip).note = note_g; end
+            end
+        end
+        y_lim = [];
+        if share_y
+            y_lim = pr_shared_ylim(PR_all, hsel, S.cb_runsd.Value);
+        end
         if ~any(pick)
             show_msg('No runs at the selected run-start hours (Run hours checkboxes).');
             return;
         end
         hrs_all = unique(hr_run(pick));
         np = numel(PR);
-        tl = tiledlayout(S.panel, 2*np + numel(tiles), 1, 'TileSpacing', 'compact');
+        tl = tiledlayout(S.panel, 2*np + n_wx_rows, 1, 'TileSpacing', 'compact');
         axs = gobjects(1, np);
         hh_all = gobjects(0);
         for ip = 1:np
@@ -523,18 +582,11 @@ function render_wrscatter(V, kind, t0, t1)
             hold(axp, 'on');
             [lh_p, leg_p] = shade(axp, want_wet, want_cold, abvfrz_on);
             if ip == 1, lh = lh_p;  leg = leg_p; end
-            if strcmp(PR(ip).name, 'raw')
-                ylabel(axp, 'P_R / P_D (dB)');   % reflected (ch1) / direct (ch0) total power
-                title(axp, sprintf('P_R / P_D by run-start hour [%s]', band_lab));
-            elseif strcmp(PR(ip).name, 'gain')
-                ylabel(axp, 'P_R G_D / (P_D G_R) (dB)');   % chain gain ratio removed
-                title(axp, sprintf(['Gain-corrected P_R / P_D by run-start hour [%s] ' ...
-                                    '(gain ratio removed, receiver noise kept)'], band_lab));
-            else
-                ylabel(axp, 'S_R / S_D (dB)');   % noise-subtracted, gain-corrected
-                title(axp, sprintf(['Calibrated S_R / S_D by run-start hour [%s] ' ...
-                                    '(receiver noise subtracted, gain corrected)'], band_lab));
-            end
+            [yl, ttl] = pr_panel_labels(PR(ip).name, band_lab);
+            ylabel(axp, yl);
+            title(axp, ttl);
+            what = 'ratio';
+            if split, what = 'value'; end
             % Series first (datetime x-axis), then any panel message on top.
             notes = PR(ip).note;
             pmsg  = PR(ip).msg;
@@ -546,11 +598,11 @@ function render_wrscatter(V, kind, t0, t1)
                 drawn = pp & isfinite(P.y_db);
                 n_hidden = sum(pp & ~isfinite(P.y_db));
                 if n_hidden > 0
-                    notes{end+1} = sprintf(['%d run(s) with median ratio <= 0 ' ...
-                                            '(not drawn in dB)'], n_hidden); %#ok<AGROW>
+                    notes{end+1} = sprintf(['%d run(s) with median %s <= 0 ' ...
+                                            '(not drawn in dB)'], n_hidden, what); %#ok<AGROW>
                 end
                 if ~any(drawn) && n_hidden > 0
-                    pmsg = 'Every selected run has a median ratio <= 0.';
+                    pmsg = sprintf('Every selected run has a median %s <= 0.', what);
                 elseif ~any(drawn)
                     pmsg = sprintf(['No run keeps >= %d captures with usable values ' ...
                                     'at the selected run-start hours.'], S.sp_minrun.Value);
@@ -576,7 +628,8 @@ function render_wrscatter(V, kind, t0, t1)
             if ~isempty(pmsg), pr_panel_msg(axp, pmsg); end
             hold(axp, 'off');
             V.U.style_apply(F, hh, [hh(:); hr_ring(:)], gobjects(0));
-            if S.cb_runsd.Value, pr_clip_floor(axp, hh); end
+            if ~isempty(y_lim), ylim(axp, y_lim); end
+            if S.cb_runsd.Value, pr_clip_floor(axp, hh, y_lim); end
             if ~isempty(notes), pr_panel_note(axp, notes); end
             grid(axp, 'on');
             axs(ip) = axp;
@@ -591,7 +644,7 @@ function render_wrscatter(V, kind, t0, t1)
                'NumColumns', max(1, ceil((numel(hh_all) + numel(lh)) / 4)), ...
                'ItemHitFcn', @pr_legend_hit);
     else
-        tl = tiledlayout(S.panel, 2 + numel(tiles), 1, 'TileSpacing', 'compact');
+        tl = tiledlayout(S.panel, 2 + n_wx_rows, 1, 'TileSpacing', 'compact');
         ax = nexttile(tl, [2 1]);
         hold(ax, 'on');
         [lh, leg] = shade(ax, want_wet, want_cold, abvfrz_on);
@@ -656,7 +709,7 @@ function render_wrscatter(V, kind, t0, t1)
 
     %% Weather panels (15-min station record)
     for k = 1:numel(tiles)
-        axw = nexttile(tl);
+        axw = nexttile(tl, [tile_span(k) 1]);
         hold(axw, 'on');
         shade(axw, want_wet, want_cold, abvfrz_on);
         switch tiles{k}
@@ -690,10 +743,47 @@ function render_wrscatter(V, kind, t0, t1)
                 wl = [wl, ht]; %#ok<AGROW>
                 yline(axw, 0, 'k--');   % 0 degC melt-freeze threshold
                 ylabel(axw, ['Temp (' char(176) 'C)']);
-                legend(axw, ht, lt, 'Location', 'best');
+                V.U.mark_sublegend(legend(axw, ht, lt, 'Location', 'best'));
             case 'wind'
                 wl(end+1) = plot(axw, tcol(TW), TW.wind_ms, '-', 'Color', [0.30 0.30 0.30]); %#ok<AGROW>
                 ylabel(axw, 'Wind (m/s)');
+            case 'snowtemp'
+                axw.Tag = 'soop_dtc';
+                if DTC.ok
+                    % Flat ZData with temperature CData keeps the field in the
+                    % z = 0 plane, under the snow-surface line.
+                    surface(axw, DTC.t, DTC.height_cm, zeros(size(DTC.temp_c)), ...
+                            DTC.temp_c, 'EdgeColor', 'none', 'FaceColor', 'interp');
+                    % SNOdar snow surface, cm above ground
+                    wl(end+1) = plot(axw, tcol(TW), 100 * TW.depth_m, 'k-', 'LineWidth', 1); %#ok<AGROW>
+                    if DTC.ground_row
+                        % Ground surface above the buried soil sensors
+                        % (negative heights).
+                        yline(axw, 0, '-', 'Color', [0.35 0.20 0.05], ...
+                              'LineWidth', 1.2, 'Layer', 'top');
+                    end
+                    colormap(axw, V.U.dtc_colormap());
+                    clim(axw, V.U.dtc_clim(S.sp_dtc_lo.Value, S.sp_dtc_hi.Value, ...
+                                           S.DTC_CLIM_DEFAULT_C));
+                    cbD = colorbar(axw);
+                    cbD.Layout.Tile = 'east';   % layout-level: panels stay x-aligned
+                    cbD.Label.String = 'Snow temperature [\circC]';
+                    % Upper limit covers the displayed range's deepest snow.
+                    y_hi = max(DTC.height_cm);
+                    d_rng = 100 * TW.depth_m(isfinite(TW.depth_m));
+                    if ~isempty(d_rng), y_hi = max(y_hi, max(d_rng)); end
+                    ylim(axw, [min(DTC.height_cm) y_hi]);
+                else
+                    % Invisible datetime anchor so the linked x-axis accepts
+                    % the range, then the reason.
+                    plot(axw, [t0 t1], [NaN NaN], 'LineStyle', 'none');
+                    text(axw, 0.5, 0.5, ['SnowTemp unavailable: ' DTC.why], ...
+                         'Units', 'normalized', 'HorizontalAlignment', 'center', ...
+                         'Interpreter', 'none');
+                    ylim(axw, [0 1]);
+                end
+                ylabel(axw, 'Height Above Ground [cm]');
+                if soil_on, soil_overlay(axw); end
         end
         hold(axw, 'off');
         grid(axw, 'on');
@@ -701,8 +791,51 @@ function render_wrscatter(V, kind, t0, t1)
     end
     V.U.style_apply(F, wl, gobjects(0), gobjects(0));
     set(axs(1:end-1), 'XTickLabel', {});   % dates on the bottom panel only
-    linkaxes(axs, 'x');
+    linkaxes([axs, axV], 'x');
     if t1 > t0, xlim(ax, [t0 t1]); end
+
+    function soil_overlay(a)
+        % SoilVUE volumetric water content (m^3/m^3) on a transparent axes
+        % sharing the SnowTemp tile, with its own right ruler: one line per
+        % configured rod position, labelled by depth BELOW GROUND. Created
+        % after the thermograph so the opaque field cannot paint over it;
+        % non-pickable, so clicks reach the thermograph beneath.
+        G = V.U.soil_geometry(V.cfg);
+        axV = axes(tl, 'Color', 'none', 'YAxisLocation', 'right', ...
+                   'XTick', [], 'Box', 'off', 'HitTest', 'off', ...
+                   'PickableParts', 'none', 'Tag', 'soop_soil_vwc');
+        axV.Layout.Tile = a.Layout.Tile;
+        axV.Layout.TileSpan = a.Layout.TileSpan;
+        hold(axV, 'on');
+        % Invisible datetime anchor: the x ruler must be datetime to link
+        % with the panels even when no rod has data in the range.
+        plot(axV, [t0 t1], [NaN NaN], 'LineStyle', 'none', 'HandleVisibility', 'off');
+        sl = gobjects(0);  slg = {};
+        vmax = 0;
+        for sk = 1:numel(G.rod_cm)
+            vs = TW.soil_vwc(:, sk);
+            if ~any(isfinite(vs)), continue; end
+            % Line style is redundant with color so depth stays readable in
+            % grayscale print and to color-blind viewers.
+            sl(end+1) = plot(axV, tcol(TW), vs, ...
+                'LineStyle', V.U.soil_linestyle(sk), ...
+                'Color', V.U.soil_color(sk), 'LineWidth', 1, ...
+                'HitTest', 'off', 'PickableParts', 'none'); %#ok<AGROW>
+            slg{end+1} = G.labels{sk}; %#ok<AGROW>
+            vmax = max(vmax, max(vs(isfinite(vs))));
+        end
+        hold(axV, 'off');
+        % Floor pinned at 0: rod segments in air or snow sit below the
+        % sensor's calibrated permittivity range and read exactly 0 m^3/m^3.
+        if ~isfinite(vmax) || vmax <= 0, vmax = 0.05; end
+        ylim(axV, [0, vmax * 1.1]);
+        ylabel(axV, 'Soil VWC [m^3/m^3]');
+        axV.YColor = V.U.soil_color(2);
+        if ~isempty(sl)
+            V.U.mark_sublegend(legend(axV, sl, slg, 'Location', 'northwest'));
+        end
+        wl = [wl, sl];
+    end
 
     function [lh_k, leg_k] = ring_key(a, lh_k, leg_k)
         % One NaN legend key for the warm-run rings, appended only when a
@@ -788,16 +921,16 @@ function x = pr_num(x)
 end
 
 
-function [r, ok] = pr_raw_ratios(p0, p1)
+function [r, ok, p0, p1] = pr_raw_ratios(p0, p1)
 % Raw total-power ratio r = P_R/P_D per capture; valid where both powers and
-% the ratio are finite and > 0.
+% the ratio are finite and > 0. p0 / p1 are returned as real double columns.
     p0 = pr_num(p0);  p1 = pr_num(p1);
     r  = p1 ./ p0;
     ok = isfinite(p0) & p0 > 0 & isfinite(p1) & p1 > 0 & isfinite(r) & r > 0;
 end
 
 
-function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab)
+function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab, min_dsnr)
 % Calibrated S_R/S_D and gain-corrected ratio for the filtered captures
 % L(sel, :):
 %   S_R/S_D        = ((P_R - P_RN)/GPL_Re) / ((P_D - P_DN)/GPL_De)
@@ -807,17 +940,21 @@ function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab)
 % gap-defined run (POWRATIO_CAL_RUN_GAP_MIN over legacy-flat captures and
 % pairs); unknown -> none. Per run, each column is the median over the usable
 % pairs (one complete-row mask). A capture is valid with finite powers, a
-% positive direct excess, direct excess SNR >= POWRATIO_MIN_DSNR_DB and a
+% positive direct excess, direct excess SNR >= min_dsnr (dB) and a
 % finite ratio; the reflected excess and the ratio may be <= 0. A
 % gain-corrected capture needs only the raw validity (both powers > 0) and
 % the run's calibration. Q.r / Q.ok (calibrated) and Q.rg / Q.okg
-% (gain-corrected) are per filtered capture; Q.msg is non-empty when
-% calibration is unavailable (missing columns, operator mismatch); Q.note /
-% Q.note_g list counts.
-    C   = SoopViewerState;
+% (gain-corrected) are per filtered capture, with their direct / reflected
+% terms Q.sd = (P_D - P_DN)/GPL_De, Q.sr = (P_R - P_RN)/GPL_Re and
+% Q.gd = P_D/GPL_De, Q.gr = P_R/GPL_Re; Q.msg is non-empty when
+% calibration is unavailable (missing columns, operator mismatch). Q.has,
+% Q.low and Q.kT feed the panel-note counts (pr_cal_notes).
     O   = operator_manifest();
-    Q   = struct('r', [], 'ok', [], 'rg', [], 'okg', [], 'msg', '', ...
-                 'note', {{}}, 'note_g', {{}});
+    Q   = struct('r', [], 'ok', [], 'rg', [], 'okg', [], ...
+                 'sd', [], 'sr', [], 'gd', [], 'gr', [], 'msg', '', ...
+                 'has', [], 'low', [], 'kT', strings(0, 1), ...
+                 'band_lab', band_lab, ...
+                 'min_dsnr', min_dsnr);
     CAL = V.CAL;
     gpd = ['GPL_De' bsfx];  gpr = ['GPL_Re' bsfx];
     pdn = ['P_DN' bsfx];    prn = ['P_RN' bsfx];
@@ -841,9 +978,9 @@ function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab)
         Q.msg = 'Calibrated: the band-matched calibration was not computed (gating on).';
         return;
     end
-    if isempty(ml1)
-        Q.note{end+1} = sprintf('L1 operator provenance unverified (no %s)', O.L1_NAME);
-    else
+    % Without an L1 manifest the operators cannot be compared; the ratio is
+    % still drawn.
+    if ~isempty(ml1)
         issue = O.l1_issue(ml1);
         d = O.compare(ml1, mcal);
         if ~isempty(issue)
@@ -859,11 +996,13 @@ function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab)
     % Usable calibration rows (one complete-row mask).
     g_d = pr_num(CAL.(gpd));  g_r = pr_num(CAL.(gpr));
     n_d = pr_num(CAL.(pdn));  n_r = pr_num(CAL.(prn));
-    use = isfinite(g_d) & g_d > 0 & isfinite(g_r) & g_r > 0 & ...
+    val = isfinite(g_d) & g_d > 0 & isfinite(g_r) & g_r > 0 & ...
           isfinite(n_d) & n_d > 0 & isfinite(n_r) & n_r >= 0;
+    ovf = false(height(CAL), 1);   % calib product's own NL/L overflow flag
     if ismember('overflow_flag', CAL.Properties.VariableNames)
-        use = use & pr_num(CAL.overflow_flag) == 0;
+        ovf = pr_num(CAL.overflow_flag) ~= 0;
     end
+    use = val & ~ovf;
 
     % Run keys on the full L1 table and the calibration table.
     [kl, kc] = pr_cal_run_keys(V, L, CAL);
@@ -888,35 +1027,50 @@ function Q = pr_cal_ratios(V, L, sel, pc0, pc1, bsfx, band_lab)
     pos = has & isfinite(exd) & exd > 0;
     dsnr = nan(nT, 1);
     dsnr(pos) = 10 * log10(exd(pos) ./ cg(pos, 3));
-    hi   = pos & dsnr >= C.POWRATIO_MIN_DSNR_DB;
-    Q.r  = ((pr - cg(:, 4)) ./ cg(:, 2)) ./ (exd ./ cg(:, 1));
+    hi   = pos & dsnr >= min_dsnr;
+    Q.sd = exd ./ cg(:, 1);
+    Q.sr = (pr - cg(:, 4)) ./ cg(:, 2);
+    Q.r  = Q.sr ./ Q.sd;
     Q.ok = has & isfinite(pd) & isfinite(pr) & hi & isfinite(Q.r);
+    Q.gd  = pd ./ cg(:, 1);
+    Q.gr  = pr ./ cg(:, 2);
     Q.rg  = (pr ./ pd) .* (cg(:, 1) ./ cg(:, 2));
     Q.okg = has & isfinite(pd) & pd > 0 & isfinite(pr) & pr > 0 & ...
             isfinite(Q.rg) & Q.rg > 0;
 
-    n_rej   = sum(~use & kc ~= "");
-    n_nocal = sum(~has);
-    n_low   = sum(has & isfinite(pd) & ~hi);
-    if n_rej > 0
-        Q.note{end+1} = sprintf('%d calibration pair(s) rejected (overflow / unusable %s)', ...
-                                n_rej, band_lab);
+    % Per-capture count inputs; pr_cal_notes counts them over the drawn
+    % run-start hours.
+    Q.has   = has;
+    Q.low   = has & isfinite(pd) & ~hi;
+    Q.kT    = kT;
+    Q.band_lab = band_lab;
+    Q.min_dsnr = min_dsnr;
+end
+
+
+function [note, note_g] = pr_cal_notes(Q, in_hr, grp)
+% Calibrated (note) and gain-corrected (note_g) panel notes counted over the
+% filtered captures whose run start is at a selected hour (in_hr; grp their
+% run ids): runs with no capture calibrated from their own run, which can
+% draw no point, and (calibrated only) captures below the direct excess SNR
+% guard.
+    note = {};
+    m = in_hr(:) & ~isnan(grp(:));
+    if any(m)
+        [~, ~, g] = unique(grp(m));
+        lost = accumarray(g, double(Q.has(m)), [], @max) == 0;
+        n_cap = sum(lost(g));
+        if any(lost)
+            note{end+1} = sprintf('%d run(s) not drawn: no own-run calibration (%d capture(s))', ...
+                                  sum(lost), n_cap);
+        end
     end
-    if n_nocal > 0
-        Q.note{end+1} = sprintf('%d capture(s) without own-run calibration', n_nocal);
-    end
+    note_g = note;
+    n_low = sum(in_hr & Q.low);
     if n_low > 0
-        Q.note{end+1} = sprintf('%d capture(s) below direct excess SNR %g dB', ...
-                                n_low, C.POWRATIO_MIN_DSNR_DB);
+        note{end+1} = sprintf('%d capture(s) below direct excess SNR %g dB', ...
+                              n_low, Q.min_dsnr);
     end
-    if any(has)
-        nu = rk.n(unique(loc(has)));   % pairs per run actually used
-        Q.note{end+1} = sprintf('calibration: median of %g pair(s)/run (min %d)', ...
-                                median(nu), min(nu));
-    end
-    % Gain-corrected notes: the same calibration counts, without the
-    % calibrated-only direct-SNR guard.
-    Q.note_g = Q.note(~contains(Q.note, 'below direct excess SNR'));
 end
 
 
@@ -1004,6 +1158,95 @@ function p = pr_panel(name, P, minrun, msg_empty, note, what)
 end
 
 
+function PR = pr_add(PR, name, vals, ok, grp, ng, minrun, split, msg_empty, note, what)
+% Append one mode's panel(s) to PR: the ratio panel from vals{1}, or with
+% split a direct (name_d, vals{2}) then a reflected (name_r, vals{3}) panel
+% over the same valid captures ok. Empty vals give message-only panel(s).
+    if split
+        names = {[name '_d'], [name '_r']};
+        idx = [2 3];
+        what = strrep(what, 'ratios', 'powers');
+    else
+        names = {name};
+        idx = 1;
+    end
+    for k = 1:numel(names)
+        if isempty(vals)
+            P = [];
+        else
+            P = pr_run_stats(vals{idx(k)}, ok, grp, ng);
+        end
+        PR(end+1) = pr_panel(names{k}, P, minrun, msg_empty, note, what); %#ok<AGROW>
+    end
+end
+
+
+function [yl, ttl] = pr_panel_labels(name, band_lab)
+% Y label and title of a power-ratio panel: the ratio of a mode (raw, gain,
+% cal) or its direct (_d, ch0) / reflected (_r, ch1) term. Raw powers are
+% shown in dBFS (POWRATIO_FS_COUNTS, POWRATIO_WINDOW_MS); GPL_De / GPL_Re are the band-matched chain gain x load power
+% (ADC^2), so the gain-corrected and calibrated terms are dimensionless.
+    switch name
+        case 'raw'
+            yl  = 'P_R / P_D (dB)';
+            ttl = 'P_R / P_D by run-start hour [%s]';
+        case 'gain'
+            yl  = 'P_R G_D / (P_D G_R) (dB)';
+            ttl = ['Gain-corrected P_R / P_D by run-start hour [%s] ' ...
+                   '(gain ratio removed, receiver noise kept)'];
+        case 'cal'
+            yl  = 'S_R / S_D (dB)';
+            ttl = ['Calibrated S_R / S_D by run-start hour [%s] ' ...
+                   '(receiver noise subtracted, gain corrected)'];
+        case 'raw_d'
+            yl  = 'P_D (dBFS)';
+            ttl = 'Direct power P_D by run-start hour [%s]';
+        case 'raw_r'
+            yl  = 'P_R (dBFS)';
+            ttl = 'Reflected power P_R by run-start hour [%s]';
+        case 'gain_d'
+            yl  = 'P_D / GPL_{De} (dB)';
+            ttl = ['Gain-corrected direct power P_D / GPL_{De} by run-start hour [%s] ' ...
+                   '(receiver noise kept)'];
+        case 'gain_r'
+            yl  = 'P_R / GPL_{Re} (dB)';
+            ttl = ['Gain-corrected reflected power P_R / GPL_{Re} by run-start hour [%s] ' ...
+                   '(receiver noise kept)'];
+        case 'cal_d'
+            yl  = 'S_D (dB)';
+            ttl = 'Calibrated direct S_D = (P_D - P_{DN}) / GPL_{De} by run-start hour [%s]';
+        case 'cal_r'
+            yl  = 'S_R (dB)';
+            ttl = 'Calibrated reflected S_R = (P_R - P_{RN}) / GPL_{Re} by run-start hour [%s]';
+    end
+    ttl = sprintf(ttl, band_lab);
+end
+
+
+function lim = pr_shared_ylim(PR, hsel, iqr_on)
+% Common y-limits (dB) of the ratio panels in PR: the finite run medians of
+% every panel's drawable runs at the selected hours (hsel), plus their finite
+% quartiles when iqr_on. [] when nothing is drawable.
+    v = [];
+    for ip = 1:numel(PR)
+        if ~isempty(PR(ip).msg), continue; end
+        P = PR(ip).P;
+        m = hsel & PR(ip).keep & isfinite(P.y_db);
+        v = [v; P.y_db(m)]; %#ok<AGROW>
+        if iqr_on, v = [v; P.lo_db(m); P.hi_db(m)]; end %#ok<AGROW>
+    end
+    v = v(isfinite(v));
+    if isempty(v), lim = []; else, lim = pr_pad_lim(v); end
+end
+
+
+function lim = pr_pad_lim(v)
+% Y-limits around values v (dB): 8 % of the span each side, at least 0.5 dB.
+    pad = max(0.5, 0.08 * (max(v) - min(v)));
+    lim = [min(v) - pad, max(v) + pad];
+end
+
+
 function hh = pr_plot_hours(ax, t_run, hr, y_db, lo_db, hi_db, iqr_on, hrs)
 % One series per hour in hrs (capture clock, nearest hour), ascending, each
 % sorted by time and colored by its hour on the cyclic hsv(24) map used by
@@ -1039,11 +1282,25 @@ function hh = pr_plot_hours(ax, t_run, hr, y_db, lo_db, hi_db, iqr_on, hrs)
 end
 
 
-function pr_clip_floor(ax, hh)
-% Fix the y-limits from the finite plotted values and quartiles (manual, so
-% later drawing cannot move them), then draw each lower quartile <= 0 to the
-% axis floor and mark it with a downward triangle ('pr_clip', the hour in
-% UserData).
+function pr_clip_floor(ax, hh, y_lim)
+% Fix the y-limits (y_lim, or from the finite plotted values and quartiles
+% when empty; manual, so later drawing cannot move them), then draw each
+% lower quartile <= 0 to the axis floor and mark it with a downward triangle
+% ('pr_clip', the hour in UserData).
+    if ~isempty(y_lim)
+        floor_db = y_lim(1);
+        ylim(ax, y_lim);
+    else
+        [floor_db, ok] = pr_auto_floor(ax, hh);
+        if ~ok, return; end
+    end
+    pr_draw_clips(ax, hh, floor_db);
+end
+
+
+function [floor_db, ok] = pr_auto_floor(ax, hh)
+% Y-limits from the finite plotted values and quartiles of hh on ax.
+    floor_db = NaN;
     v = [];
     for k = 1:numel(hh)
         lo = getappdata(hh(k), 'pr_lo_db');
@@ -1051,10 +1308,16 @@ function pr_clip_floor(ax, hh)
         v  = [v; y; lo(:); y + hh(k).YPositiveDelta(:)]; %#ok<AGROW>
     end
     v = v(isfinite(v));
-    if isempty(v), return; end
-    pad = max(0.5, 0.08 * (max(v) - min(v)));
-    floor_db = min(v) - pad;
-    ylim(ax, [floor_db, max(v) + pad]);
+    ok = ~isempty(v);
+    if ~ok, return; end
+    lim = pr_pad_lim(v);
+    floor_db = lim(1);
+    ylim(ax, lim);
+end
+
+
+function pr_draw_clips(ax, hh, floor_db)
+% Draw each lower quartile <= 0 of hh down to floor_db with a 'v' marker.
     held = ishold(ax);
     hold(ax, 'on');
     for k = 1:numel(hh)
@@ -1090,11 +1353,9 @@ function pr_panel_note(ax, notes)
 end
 
 
-function tf = pr_hour_pick(hr, sched, on, off_on)
-% Runs whose run-start hour is selected: a scheduled hour whose checkbox is
-% on, or any other hour when 'Off-schedule' is on. hr is per run (0..23).
-    tf = ismember(hr, sched(logical(on)));
-    tf = tf | (off_on & ~ismember(hr, sched) & isfinite(hr));
+function tf = pr_hour_pick(hr, hrs, on)
+% Runs whose run-start hour (per run, 0..23) has its checkbox on.
+    tf = ismember(hr, hrs(logical(on)));
 end
 
 

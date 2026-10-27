@@ -325,6 +325,19 @@ function test_dtc_clim_default_places_freezing_at_the_ramp_top(tc)
 end
 
 
+function test_dtc_colormap_ramp(tc)
+% A 256 x 3 RGB ramp in [0, 1] running from the blue cold end to the red
+% warm end, shared by both thermograph renderers.
+    cmap = soop_viewer_util().dtc_colormap();
+    verifySize(tc, cmap, [256 3]);
+    verifyTrue(tc, all(cmap(:) >= 0 & cmap(:) <= 1));
+    verifyEqual(tc, cmap(1, :), [0.08 0.20 0.70], 'AbsTol', 1e-12);
+    verifyEqual(tc, cmap(end, :), [0.80 0.08 0.08], 'AbsTol', 1e-12);
+    verifyGreaterThan(tc, cmap(1, 3), cmap(1, 1));       % cold end is blue
+    verifyGreaterThan(tc, cmap(end, 1), cmap(end, 3));   % warm end is red
+end
+
+
 % ============================================ SnowTemp - Nearest: helpers
 
 function test_nearest_wx_idx_selection_window_and_ties(tc)

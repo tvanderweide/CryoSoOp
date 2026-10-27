@@ -147,14 +147,14 @@ function soop_viewer_layout(V)
 
     S.panel = uipanel(r3);   % plots (tiledlayout rebuilt per render)
 
-    % Rows 33/34 (geometry toggles, footprint-map controls) are two-line
+    % Rows 34/35 (geometry toggles, footprint-map controls) are two-line
     % sub-grids — 56 px so both lines fit inside the ~240 px side panel.
-    % The control rows are children 1-32 (28 px each, except row 28), so a
+    % The control rows are children 1-33 (28 px each, except row 29), so a
     % new control row's height entry must be inserted BEFORE the two 56s.
-    % Row 28 is the power-ratio hour-selection block: 0 px except on that
+    % Row 29 is the power-ratio hour-selection block: 0 px except on that
     % view, where render_now sets SoopViewerState.POWRATIO_HRSEL_PX.
-    info_gl = uigridlayout(r3, [42 1]);
-    info_gl.RowHeight  = [repmat({28}, 1, 27), {0}, repmat({28}, 1, 4), ...
+    info_gl = uigridlayout(r3, [43 1]);
+    info_gl.RowHeight  = [repmat({28}, 1, 28), {0}, repmat({28}, 1, 4), ...
                          {56, 56, 22, 150, 22, 250, 22, 60, 22, 'fit'}];
     info_gl.Padding    = [6 6 6 6];
     info_gl.Scrollable = 'on';   % side panel can scroll if content is tall
@@ -221,6 +221,26 @@ function soop_viewer_layout(V)
          'north', 'south', 'east', 'west', ...
          'northoutside', 'southoutside', 'eastoutside', 'westoutside', 'none'}, ...
         'Value', 'best', 'ValueChangedFcn', @(~,~) V.U.apply_overrides(V));
+
+    % Subplot legends: font size (points) and placement of the legends a render
+    % marks as subplot legends (U.mark_sublegend), set apart from the main
+    % legend above. 'same as Legend' follows the main placement. Enabled by
+    % apply_overrides only while the panel holds a marked legend.
+    sublegend_row = uigridlayout(info_gl, [1 3]);
+    sublegend_row.ColumnWidth = {54, 46, '1x'};
+    sublegend_row.Padding = [0 0 0 0];
+    sublegend_row.ColumnSpacing = 4;
+    uilabel(sublegend_row, 'Text', 'Sub leg', 'FontWeight', 'bold', ...
+        'Tooltip', 'Font size and placement of the subplot (lower-panel) legends.');
+    S.sp_fs_sublegend = uispinner(sublegend_row, 'Limits', [6 40], 'Step', 1, ...
+        'Value', SoopViewerState.SUBLEGEND_FONT_PT, 'ValueDisplayFormat', '%g', ...
+        'Enable', 'off', 'Tooltip', 'Subplot legend font size (points).', ...
+        'ValueChangedFcn', @(~,~) V.U.apply_overrides(V));
+    S.dd_sublegend = uidropdown(sublegend_row, 'Items', ...
+        [{'same as Legend'}, S.dd_legend.Items], 'Value', 'same as Legend', ...
+        'Enable', 'off', 'Tooltip', 'Subplot legend placement; none hides them.', ...
+        'ValueChangedFcn', @(~,~) V.U.apply_overrides(V));
+    S.sublegend_row = sublegend_row;
 
     % Line-width / point-size scale spinners — candidates family only.
     % Multipliers on the product base styles (x1 = today's look): Line x
@@ -570,7 +590,7 @@ function soop_viewer_layout(V)
     warmring_row = uigridlayout(info_gl, [1 1]);
     warmring_row.Padding = [0 0 0 0];
     S.cb_warmring = uicheckbox(warmring_row, 'Text', 'AboveFreezing - Warm-run rings', ...
-        'Value', true, 'Enable', 'off', ...
+        'Value', false, 'Enable', 'off', ...
         'Tooltip', sprintf(['With AboveFreezing and a temperature box ticked, ring ' ...
             'each plotted run whose nearest finite reading of a ticked sensor ' ...
             'within %c%d min of the run time is > %g %sC.'], char(177), ...
@@ -599,11 +619,14 @@ function soop_viewer_layout(V)
     S.wind_row.Visible = 'off';
 
     % Power-ratio view: ratio mode (raw total power, gain-corrected,
-    % calibrated, or all three stacked) and which run-start hours to plot. One checkbox per
-    % scheduled hour (capture clock) plus 'Off-schedule' for runs starting
-    % at any other hour; All / None set every box.
+    % calibrated, or all three stacked), the separate P_D / P_R panels
+    % option, the calibrated minimum direct excess SNR, and which run-start
+    % hours to plot: one checkbox per hour of the day (capture clock) in a
+    % 3-column grid, labelled and enabled by render_now from the loaded L1;
+    % All / None set every box, On-schedule ticks only the regular hours
+    % (U.on_schedule_hours).
     hrsel_row = uigridlayout(info_gl, [6 4]);
-    hrsel_row.RowHeight = repmat({22}, 1, 6);
+    hrsel_row.RowHeight = {22, 22, 22, 22, 22, 190};
     hrsel_row.ColumnWidth = repmat({'1x'}, 1, 4);
     hrsel_row.RowSpacing = 2;  hrsel_row.ColumnSpacing = 2;
     hrsel_row.Padding = [0 0 0 0];
@@ -620,24 +643,59 @@ function soop_viewer_layout(V)
                     'needed. All: stacked panels.'], ...
         'ValueChangedFcn', @(~,~) V.CB.refresh(V));
     S.dd_prmode.Layout.Row = 1;  S.dd_prmode.Layout.Column = [2 4];
-    lbl = uilabel(hrsel_row, 'Text', 'Run hours', 'FontWeight', 'bold');
-    lbl.Layout.Row = 2;  lbl.Layout.Column = [1 2];
-    S.btn_hrsel_all = uibutton(hrsel_row, 'Text', 'All', ...
+    % Separate panels replace each ratio panel with its direct and reflected
+    % terms; disabled under 'All' (render_now), which would stack six panels.
+    S.cb_prsplit = uicheckbox(hrsel_row, 'Text', 'Separate P_D and P_R panels', ...
+        'Value', false, ...
+        'Tooltip', ['Plot the run medians of the direct (P_D) and reflected (P_R) ' ...
+                    'terms of the selected ratio as two stacked panels, from the ' ...
+                    'same captures the ratio uses. Raw: channel power in dBFS. ' ...
+                    'Gain-corrected: P / GPL. Calibrated: (P - P_N) / GPL. ' ...
+                    'Unavailable with All.'], ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.cb_prsplit.Layout.Row = 2;  S.cb_prsplit.Layout.Column = [1 4];
+    lbl = uilabel(hrsel_row, 'Text', 'Min direct SNR (dB)');
+    lbl.Layout.Row = 3;  lbl.Layout.Column = [1 3];
+    S.sp_dsnr = uispinner(hrsel_row, 'Limits', [-20 20], 'Step', 0.5, ...
+        'Value', SoopViewerState.POWRATIO_MIN_DSNR_DB, 'ValueDisplayFormat', '%g', ...
+        'Tooltip', ['Calibrated only: minimum direct excess SNR ' ...
+                    '10*log10((P_D - P_DN)/P_DN) a capture needs (dB). Below it the ' ...
+                    'small direct excess makes S_R/S_D unstable; such captures are ' ...
+                    'dropped from the Calibrated panel and counted in its note.'], ...
+        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+    S.sp_dsnr.Layout.Row = 3;  S.sp_dsnr.Layout.Column = 4;
+    lbl = uilabel(hrsel_row, 'Text', 'Run hours (days)', 'FontWeight', 'bold', ...
+        'Tooltip', 'Number of days of the loaded L1 product with a run at that hour.');
+    lbl.Layout.Row = 4;  lbl.Layout.Column = [1 4];
+    btn_gl = uigridlayout(hrsel_row, [1 3]);
+    btn_gl.Layout.Row = 5;  btn_gl.Layout.Column = [1 4];
+    btn_gl.ColumnWidth = {'1x', '1.6x', '1x'};
+    btn_gl.ColumnSpacing = 2;  btn_gl.Padding = [0 0 0 0];
+    S.btn_hrsel_all = uibutton(btn_gl, 'Text', 'All', ...
         'ButtonPushedFcn', @(~,~) hrsel_set(V, true));
-    S.btn_hrsel_none = uibutton(hrsel_row, 'Text', 'None', ...
+    S.btn_hrsel_sched = uibutton(btn_gl, 'Text', 'On-schedule', ...
+        'Tooltip', sprintf(['Tick only the hours with runs on at least %g%% of ' ...
+                            'the days of the busiest hour; untick the rest.'], ...
+                           100 * SoopViewerState.POWRATIO_ON_SCHEDULE_FRAC), ...
+        'ButtonPushedFcn', @(~,~) hrsel_on_schedule(V));
+    S.btn_hrsel_none = uibutton(btn_gl, 'Text', 'None', ...
         'ButtonPushedFcn', @(~,~) hrsel_set(V, false));
-    sched = SoopViewerState.POWRATIO_SCHED_HOURS;
-    cbs = gobjects(1, numel(sched));
-    for k = 1:numel(sched)
-        cbs(k) = uicheckbox(hrsel_row, 'Text', sprintf('%02d:00', sched(k)), ...
-            'Value', true, 'UserData', sched(k), ...
+    hrs = SoopViewerState.POWRATIO_HOURS;
+    hr_gl = uigridlayout(hrsel_row, [8 3]);
+    hr_gl.Layout.Row = 6;  hr_gl.Layout.Column = [1 4];
+    hr_gl.RowHeight = repmat({22}, 1, 8);
+    hr_gl.ColumnWidth = repmat({'1x'}, 1, 3);
+    hr_gl.RowSpacing = 2;  hr_gl.ColumnSpacing = 2;
+    hr_gl.Padding = [0 0 0 0];
+    cbs = gobjects(1, numel(hrs));
+    for k = 1:numel(hrs)
+        cbs(k) = uicheckbox(hr_gl, 'Text', sprintf('%02d:00 (0)', hrs(k)), ...
+            'Value', true, 'UserData', hrs(k), 'Enable', 'off', ...
             'ValueChangedFcn', @(~,~) V.CB.refresh(V));
+        cbs(k).Layout.Row = floor((k - 1) / 3) + 1;
+        cbs(k).Layout.Column = mod(k - 1, 3) + 1;
     end
     S.cb_hrsel = cbs;
-    S.cb_hrsel_off = uicheckbox(hrsel_row, 'Text', 'Off-schedule', 'Value', true, ...
-        'Tooltip', 'Runs whose start rounds to an hour not listed above.', ...
-        'ValueChangedFcn', @(~,~) V.CB.refresh(V));
-    S.cb_hrsel_off.Layout.Column = [1 2];
     S.hrsel_row = hrsel_row;
     S.hrsel_row.Visible = 'off';
 
@@ -810,6 +868,18 @@ end
 
 function hrsel_set(V, tf)
 % Set every power-ratio hour-selection checkbox to tf and redraw.
-    set([V.cb_hrsel, V.cb_hrsel_off], 'Value', tf);
+    set(V.cb_hrsel, 'Value', tf);
+    V.CB.refresh(V);
+end
+
+
+function hrsel_on_schedule(V)
+% Tick the on-schedule hours of the loaded L1 (U.on_schedule_hours), untick
+% every other hour, and redraw.
+    on = V.U.on_schedule_hours(V.U.l1_hour_days(V), ...
+                               SoopViewerState.POWRATIO_ON_SCHEDULE_FRAC);
+    for k = 1:numel(V.cb_hrsel)
+        V.cb_hrsel(k).Value = on(V.cb_hrsel(k).UserData + 1);
+    end
     V.CB.refresh(V);
 end

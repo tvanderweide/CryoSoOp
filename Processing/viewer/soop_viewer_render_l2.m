@@ -855,7 +855,7 @@ function soop_viewer_render_l2(V, kind)
                     yline(axD, 0, '-', 'Color', [0.35 0.20 0.05], ...
                           'LineWidth', 1.2, 'Layer', 'top');
                 end
-                colormap(axD, dtc_colormap());
+                colormap(axD, V.U.dtc_colormap());
                 % Side-panel color-scale bounds. dtc_colormap() has no built-in
                 % anchor at 0 C, so where freezing lands on the ramp follows
                 % these limits: the default top just above 0 C is what puts
@@ -1008,14 +1008,6 @@ function soop_viewer_render_l2(V, kind)
             title(ax, 'Satellite azimuth at capture times');
     end
     grid(ax, 'on');
-end
-
-
-function cmap = dtc_colormap()
-% Cold snow maps blue and near-zero wet/ripe snow maps red.
-    anchors = [0.08 0.20 0.70; 0.20 0.70 0.90; 0.98 0.92 0.55; 0.80 0.08 0.08];
-    cmap = interp1(linspace(0, 1, size(anchors, 1)), anchors, ...
-                   linspace(0, 1, 256));
 end
 
 

@@ -98,6 +98,13 @@ function ax = main_ax(V)
     ax = axs(end);                          % first created = top panel
 end
 
+function wr_render(V)
+% Direct phase-scatter render on a cleared panel (the direct render does not
+% clear it).
+    delete(allchild(V.panel));
+    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+end
+
 function sd = run_ydata(V)
     ax = main_ax(V);
     h = [findobj(ax, 'Type', 'line'); findobj(ax, 'Type', 'scatter')];
@@ -158,10 +165,10 @@ function test_min_captures_hides_short_run(tc)
     % minimum 1 plots all three runs.
     V = wr_viewer(tc);
     V.sp_snrcut.Value = 0;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyNumElements(tc, run_ydata(V), 2);
     V.sp_minrun.Value = 1;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyNumElements(tc, run_ydata(V), 3);
 end
 
@@ -170,11 +177,11 @@ function test_snr_cutoff_before_std(tc)
     % 10 dB drops them before the std, collapsing run 1 to 0 deg.
     V = wr_viewer(tc);
     V.sp_snrcut.Value = 0;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     sd = run_ydata(V);
     verifyGreaterThan(tc, sd(1), 1);
     V.sp_snrcut.Value = 10;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     sd = run_ydata(V);
     verifyEqual(tc, sd(1), 0, 'AbsTol', 1e-6);
 end
@@ -185,7 +192,7 @@ function test_snr_color(tc)
     V = wr_viewer(tc);
     V.sp_snrcut.Value = 10;
     V.cb_snrcolor.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     h = findobj(main_ax(V), 'Type', 'scatter');
     verifyNumElements(tc, h, 1);
     verifyEqual(tc, h.CData(:), [25; 20]);
@@ -201,7 +208,7 @@ function test_hour_color(tc)
     V.sp_snrcut.Value = 10;
     V.cb_hourcolor.Value = true;
     V.cb_snrcolor.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     h = findobj(main_ax(V), 'Type', 'scatter');
     verifyNumElements(tc, h, 1);
     verifyEqual(tc, h.CData(:), [0.5; 2.5]);
@@ -221,7 +228,7 @@ function test_weather_panels_and_shading(tc)
     V.cb_airtc.Value = true;  V.cb_tempc.Value = false;
     V.cb_wind.Value = true;
     V.cb_wetsnow.Value = true;  V.cb_coldsnow.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     axs = findobj(V.panel, 'Type', 'axes');
     verifyNumElements(tc, axs, 4);
     verifyEqual(tc, axs(1).YLabel.String, 'Wind (m/s)');
@@ -238,7 +245,7 @@ function test_no_weather_single_panel(tc)
     % Weather boxes ticked with no weather table: one axes, no shading.
     V = wr_viewer(tc);
     V.cb_depth.Value = true;  V.cb_wetsnow.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     axs = findobj(V.panel, 'Type', 'axes');
     verifyNumElements(tc, axs, 1);
     verifyEmpty(tc, findobj(axs, 'Type', 'constantregion'));
@@ -290,7 +297,7 @@ end
 
 % ------------------------------------------------------- run-relative SNR
 
-function T = l1_snr_runs(tc, t, ph, snr)
+function T = l1_snr_runs(~, t, ph, snr)
 % L1 rows at times t with sinc phases ph and SNR snr.
     n = numel(t);
     T = table(t(:), "cap_" + string((1:n)'), ph(:), snr(:), 'VariableNames', ...
@@ -307,13 +314,13 @@ function test_relative_filter_drops_low_snr_capture(tc)
     V.dp1.Value = t0;  V.dp2.Value = t0;
     V.dd_domain.Value = 'sinc';
     V.sp_minrun.Value = 1;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     sd = run_ydata(V);
     verifyGreaterThan(tc, sd(1), 1);
     V.cb_snrrel.Value = true;
     V.sp_snrrel_db.Value = 5;
     V.dd_snrrel_ref.Value = 'median';
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyEqual(tc, run_ydata(V), [0; 0], 'AbsTol', 1e-6);
 end
 
@@ -331,7 +338,7 @@ function test_relative_reference_spans_range_boundary(tc)
     V.cb_snrrel.Value = true;
     V.sp_snrrel_db.Value = 5;
     V.dd_snrrel_ref.Value = 'max';
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyEqual(tc, run_ydata(V), 0, 'AbsTol', 1e-6);
 end
 
@@ -348,7 +355,7 @@ function test_filtered_bridge_keeps_run_identity(tc)
     V.dd_domain.Value = 'sinc';
     V.sp_minrun.Value = 2;
     V.sp_snrcut.Value = 10;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     ax = main_ax(V);
     h = [findobj(ax, 'Type', 'line'); findobj(ax, 'Type', 'scatter')];
     verifyNumElements(tc, h(1).YData, 1, 'one run plotted');
@@ -370,7 +377,7 @@ function V = abvfrz_wr_viewer(tc)
     h = hours(WX.timestamp - tc.TestData.t0);
     WX.airtc_c((h >= 1.5 & h <= 2.5) | (h >= 3.5 & h <= 4.5)) = 2;
     V.WX = WX;
-    V.cb_abvfrz.Value = true;  V.cb_airtc.Value = true;
+    V.cb_abvfrz.Value = true;  V.cb_warmring.Value = true;  V.cb_airtc.Value = true;
     V.cb_depth.Value = false;
 end
 
@@ -390,7 +397,7 @@ function test_abvfrz_phase_scatter_bands_and_rings(tc)
     % ticked draws nothing; Pt x scales the ring once; rings off -> none.
     V = abvfrz_wr_viewer(tc);
     V.cb_wetsnow.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     [x, y, h] = wr_rings(V);
     verifyEqual(tc, x, tc.TestData.t0 + hours(2));
     sd = run_ydata(V);
@@ -407,14 +414,14 @@ function test_abvfrz_phase_scatter_bands_and_rings(tc)
     lg = lg(arrayfun(@(l) l.Axes == main_ax(V), lg));
     verifyTrue(tc, any(startsWith(lg.String, 'Warm run')));
     V.sp_ptsz.Value = 3;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     [~, ~, h] = wr_rings(V);
     verifyEqual(tc, h.MarkerSize, 3 * SoopViewerState.WARM_RING_MARKER_SIZE, 'AbsTol', 1e-12);
     V.cb_warmring.Value = false;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyEmpty(tc, wr_rings(V));
     V.sp_minrun.Value = 1;  V.cb_warmring.Value = true;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     verifyEqual(tc, wr_rings(V), tc.TestData.t0 + hours([2; 4]));
 end
 
@@ -425,7 +432,7 @@ function test_abvfrz_phase_scatter_colorized_rings(tc)
     V = abvfrz_wr_viewer(tc);
     V.cb_hourcolor.Value = true;
     V.sp_ptsz.Value = 2;
-    soop_viewer_render_l1(V, 'L1: Within-run phase scatter');
+    wr_render(V);
     s = findobj(main_ax(V), 'Type', 'scatter');
     verifyNumElements(tc, s, 1);
     verifyEqual(tc, s.CData(:), [0.5; 2.5]);
@@ -453,4 +460,33 @@ function test_abvfrz_phase_scatter_render_now_controls(tc)
     V.CB.render_now(V);
     verifyTrue(tc, logical(V.cb_warmring.Enable));
     verifyEqual(tc, wr_rings(V), tc.TestData.t0 + hours(2));
+end
+
+
+% ------------------------------------------------------------ SnowTemp tile
+
+function test_snowtemp_tile_on_phase_scatter_with_hour_colors(tc)
+    % Phase scatter with hour coloring and SnowTemp: the thermograph tile
+    % (tagged, 2 rows, linked x) sits under the scatter, and both colorbars
+    % live in the layout's east tile so the panels stay x-aligned.
+    V = wr_viewer(tc);
+    V.sp_snrcut.Value = 0;
+    WX = wx_day(tc);
+    WX.depth_m(:) = 0.25;
+    WX.dtc_c = repmat([-8 -6 -3 0], height(WX), 1);
+    V.WX = WX;
+    V.cb_depth.Value = false;
+    V.cb_hourcolor.Value = true;
+    V.cb_snowtemp.Value = true;
+    wr_render(V);
+    axs = flipud(findobj(V.panel, 'Type', 'axes'));
+    verifyNumElements(tc, axs, 2);
+    axD = findobj(V.panel, 'Type', 'axes', 'Tag', 'soop_dtc');
+    verifyEqual(tc, axs(2), axD);
+    verifyEqual(tc, axD.Layout.TileSpan, [2 1]);
+    verifyEqual(tc, axD.XLim, axs(1).XLim);
+    verifyNotEmpty(tc, findobj(axD, 'Type', 'surface'));
+    cb = findobj(V.fig, 'Type', 'colorbar');
+    verifyNumElements(tc, cb, 2);
+    verifyEqual(tc, arrayfun(@(c) string(c.Layout.Tile), cb), ["east"; "east"]);
 end

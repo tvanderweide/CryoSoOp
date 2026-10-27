@@ -140,11 +140,6 @@ end
 
 
 function on_method_change(V)
-    S = V;
-    is_compare_mode = @(varargin) V.U.is_compare_mode(V, varargin{:});
-    is_chaincal_mode = @(varargin) V.U.is_chaincal_mode(V, varargin{:});
-    load_csvs = @(varargin) V.D.load_csvs(V, varargin{:});
-    rebuild_caplist = @(varargin) V.CB.rebuild_caplist(V, varargin{:});
     refresh = @(varargin) V.CB.refresh(V, varargin{:});
     % Switch the active product dir to the selected RFI method's set and
     % reload. Renders show their own 'Needs ...' message if that method's
@@ -155,6 +150,19 @@ function on_method_change(V)
     % overlay the notch series. The 'notch + chain-cal' entry pins the
     % notch dir; the chain-cal delta is applied at render time in the
     % candidate views only.
+    switch_method(V);
+    refresh();
+end
+
+
+function switch_method(V)
+% Point cfg.out_dir at the dd_method selection and reload its products,
+% without re-rendering.
+    S = V;
+    is_compare_mode = @(varargin) V.U.is_compare_mode(V, varargin{:});
+    is_chaincal_mode = @(varargin) V.U.is_chaincal_mode(V, varargin{:});
+    load_csvs = @(varargin) V.D.load_csvs(V, varargin{:});
+    rebuild_caplist = @(varargin) V.CB.rebuild_caplist(V, varargin{:});
     if is_compare_mode()
         V.cfg.out_dir = S.base_out_dir;
     elseif is_chaincal_mode()
@@ -165,7 +173,6 @@ function on_method_change(V)
     load_csvs();
     S.cache.key = "";
     rebuild_caplist(false);
-    refresh();
 end
 
 
@@ -396,11 +403,22 @@ function render_now(V)
         % scatter enlarges its run points, the power-ratio view keeps x1
         % markers. The user's choices then persist until the view changes.
         if V.U.is_wr_kind(kind)
-            set([S.cb_depth, S.cb_swe, S.cb_airtc, S.cb_tempc, S.cb_wind], 'Value', false);
+            set([S.cb_depth, S.cb_swe, S.cb_airtc, S.cb_tempc, S.cb_wind, ...
+                 S.cb_snowtemp], 'Value', false);
             if strcmp(kind, 'L1: Within-run phase scatter')
                 S.sp_ptsz.Value = S.WRSCATTER_PT_SCALE;
             else
                 S.sp_ptsz.Value = 1;
+            end
+        end
+        % The power-ratio view opens on the notch dataset (when its L1
+        % product exists) and the MUOS-band powers.
+        if strcmp(kind, 'L1: Reflected/direct power ratio')
+            S.dd_domain.Value = 'fd_muos';
+            notch_l1 = fullfile(S.notch_out_dir, 'BrundageSoOp_L1_sig.csv');
+            if ~strcmp(S.dd_method.Value, S.notch_out_dir) && isfile(notch_l1)
+                S.dd_method.Value = S.notch_out_dir;
+                switch_method(V);
             end
         end
     end
@@ -583,6 +601,18 @@ function render_now(V)
         S.cb_wind.Enable = matlab.lang.OnOffSwitchState( ...
             ~isempty(S.WX) && ismember('wind_ms', S.WX.Properties.VariableNames) && ...
             any(isfinite(S.WX.wind_ms)));
+        % SnowTemp adds the DTC thermograph tile, whose color scale the
+        % SnowTemp scale spinners set; the tile explains a range without
+        % renderable profiles, so the box stays enabled like the candidates'.
+        S.cb_snowtemp.Visible = 'on';
+        S.dtc_clim_row.Visible = 'on';
+        set([S.sp_dtc_lo, S.sp_dtc_hi], 'Enable', ...
+            matlab.lang.OnOffSwitchState(S.cb_snowtemp.Value));
+        % SoilMoisture overlays the SnowTemp tile, on the same predicate as
+        % the candidates view (the renderer re-checks it).
+        S.soilvwc_row.Visible = 'on';
+        S.cb_soilvwc.Enable = matlab.lang.OnOffSwitchState( ...
+            S.cb_snowtemp.Value && V.U.soil_usable(S.WX, V.cfg));
         ovf_ok = V.U.ovf_usable(S.L1, S.OVF_ok);
         S.cb_ovf.Enable = matlab.lang.OnOffSwitchState(ovf_ok);
         S.cb_ovf.Tooltip = ['Drop overflow-flagged captures (find_overflows ' ...
@@ -602,6 +632,22 @@ function render_now(V)
     ig.RowHeight = rh;
     if is_powratio
         set([S.hour_row, S.snrcolor_row], 'Visible', 'off');
+        % One box per hour of the day, labelled with the number of days the
+        % loaded L1 has a run starting at that hour; hours without runs are
+        % disabled (their tick kept).
+        nd = V.U.l1_hour_days(V);
+        for k = 1:numel(S.cb_hrsel)
+            h = S.cb_hrsel(k).UserData;
+            S.cb_hrsel(k).Text = sprintf('%02d:00 (%d)', h, nd(h + 1));
+            S.cb_hrsel(k).Enable = matlab.lang.OnOffSwitchState(nd(h + 1) > 0);
+        end
+        % Separate P_D / P_R panels: one mode at a time (the renderer
+        % applies the same predicate, keeping the tick under 'All').
+        S.cb_prsplit.Enable = matlab.lang.OnOffSwitchState( ...
+            ~strcmp(S.dd_prmode.Value, 'all'));
+        % The direct-SNR guard applies to the Calibrated panels only.
+        S.sp_dsnr.Enable = matlab.lang.OnOffSwitchState( ...
+            any(strcmp(S.dd_prmode.Value, {'cal', 'all'})));
         if any(strcmp(V.U.domain_mode(V), {'sinc', 'compare'}))
             S.dd_domain.Value = 'fd';
         end
