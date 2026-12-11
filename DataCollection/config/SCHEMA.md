@@ -72,7 +72,7 @@ Defaults below are the in-code struct defaults (`config.hpp`). The shipped
 |---|---|---|---|---|
 | `freq` | double (Hz) | `370e6` | radiometer | RX center frequency (UHF). |
 | `rate` | double (Hz) | `20e6` | radiometer/device | Sample rate; the sample-counted stop uses it. Must be > 0. |
-| `gain` | double (dB) | `54` | radiometer | RX gain (all channels). |
+| `gain` | double (dB) or list of doubles | `54` | radiometer | RX gain. A scalar applies to all channels; a list (`[54, 44]`) gives one gain per `DEVICE.rx_channels` entry in the same order (ch0 = direct, ch1 = reflected) and must match its length. UHD coerces to the AD9361 gain step; the applied per-channel values are logged in `RunLog.log`. |
 | `bw` | double (Hz), optional | = `rate` if unset | radiometer | Analog bandwidth. |
 | `rx_ant` | string | `RX2` | radiometer | RX antenna port (all channels). |
 | `chunk_secs` | double (s) | `10` | radiometer | File rotation period; `>=` per-capture duration ⇒ one file per capture. |
@@ -119,6 +119,7 @@ Defaults below are the in-code struct defaults (`config.hpp`). The shipped
 
 - `MODE` must be `radiometer`.
 - `RADIOMETER.rate` > 0.
+- `RADIOMETER.gain` given as a list must be non-empty and have one entry per `DEVICE.rx_channels` entry.
 - Each `RADIOMETER.sequence[i]`: `duration_s` > 0, `count` > 0, and `rate * duration_s` ≥ 1 sample.
 - `--duration`, if given, must be > 0.
 - `RING.on_full` must be `drop_newest`.

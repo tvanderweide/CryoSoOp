@@ -192,13 +192,20 @@ void run_radiometer(const Config& cfg, const std::string& save_root, bool until_
     // lock-wait (poll interval / timeout from RADIOMETER.lo_lock_poll_s / lo_lock_timeout_s). The
     // poll itself absorbs the settle time, so no separate fixed pre-read sleep is needed.
     const double bw = cfg.radiometer.bw.value_or(cfg.radiometer.rate);
-    for (std::size_t ch : rx_ch) {
+    // Gain is per entry of DEVICE.rx_channels (ch0 = direct, ch1 = reflected); UHD coerces it to
+    // the AD9361 gain step, so the applied value is read back and logged.
+    std::string gain_msg = "RX gain applied:";
+    for (std::size_t i = 0; i < nchan; ++i) {
+        const std::size_t ch = rx_ch[i];
         session.usrp()->set_rx_freq(uhd::tune_request_t(cfg.radiometer.freq), ch);
-        session.usrp()->set_rx_gain(cfg.radiometer.gain, ch);
+        session.usrp()->set_rx_gain(cfg.radiometer.rx_gain(i), ch);
+        gain_msg += " ch" + std::to_string(ch) + "=" +
+                    std::to_string(session.usrp()->get_rx_gain(ch)) + " dB";
         if (bw > 0) session.usrp()->set_rx_bandwidth(bw, ch);
         if (!cfg.radiometer.rx_ant.empty())
             session.usrp()->set_rx_antenna(cfg.radiometer.rx_ant, ch);
     }
+    log.info(gain_msg);
     for (std::size_t ch : rx_ch) {
         if (!wait_lo_locked(session, /*is_tx=*/false, ch, cfg.radiometer.lo_lock_poll_s,
                             cfg.radiometer.lo_lock_timeout_s)) {

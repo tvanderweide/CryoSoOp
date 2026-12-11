@@ -69,8 +69,13 @@ struct RadiometerStep {
 struct RadiometerCfg {
     double freq = 370e6;                 // [Hz]
     double rate = 20e6;                  // [Hz]
-    double gain = 54.0;                  // [dB]
+    double gain = 54.0;                  // [dB] all RX channels, unless gain_per_chan is set
+    std::vector<double> gain_per_chan;   // [dB] one per DEVICE.rx_channels entry, same order
+                                         // (YAML `gain: [g0, g1]`); empty -> `gain` on every channel
     std::optional<double> bw;            // [Hz] default = rate if unset
+
+    // RX gain [dB] for the i-th entry of DEVICE.rx_channels.
+    double rx_gain(std::size_t i) const { return gain_per_chan.empty() ? gain : gain_per_chan[i]; }
     std::string rx_ant = "RX2";
     double chunk_secs = 10.0;            // [s] file rotation period
     double settle_s = 2.0;               // [s] settle after a state_cmd before capturing

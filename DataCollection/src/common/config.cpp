@@ -229,7 +229,20 @@ Config Config::from_file(const std::string& path, std::vector<std::string>& erro
                    errors);
         rd_double(r, "freq", cfg.radiometer.freq, "RADIOMETER", errors);
         rd_double(r, "rate", cfg.radiometer.rate, "RADIOMETER", errors);
-        rd_double(r, "gain", cfg.radiometer.gain, "RADIOMETER", errors);
+        // gain: a scalar (all channels) or a list (one per DEVICE.rx_channels entry).
+        if (present(r, "gain") && r["gain"].IsSequence()) {
+            cfg.radiometer.gain_per_chan.clear();
+            try {
+                for (const auto& g : r["gain"]) cfg.radiometer.gain_per_chan.push_back(g.as<double>());
+                if (cfg.radiometer.gain_per_chan.empty())
+                    errors.push_back("RADIOMETER.gain: empty list (give a number or one gain per channel)");
+            } catch (const std::exception&) {
+                cfg.radiometer.gain_per_chan.clear();
+                errors.push_back("RADIOMETER.gain: expected a number or a list of numbers");
+            }
+        } else {
+            rd_double(r, "gain", cfg.radiometer.gain, "RADIOMETER", errors);
+        }
         rd_opt_double(r, "bw", cfg.radiometer.bw, "RADIOMETER", errors);
         rd_string(r, "rx_ant", cfg.radiometer.rx_ant, "RADIOMETER", errors);
         rd_double(r, "chunk_secs", cfg.radiometer.chunk_secs, "RADIOMETER", errors);
@@ -291,6 +304,11 @@ bool Config::validate(std::vector<std::string>& errors, std::vector<std::string>
                          "snow-radar acquisition is a separate project.");
 
     if (radiometer.rate <= 0) errors.push_back("RADIOMETER.rate must be > 0");
+    if (!radiometer.gain_per_chan.empty() &&
+        radiometer.gain_per_chan.size() != device.rx_channels.size())
+        errors.push_back("RADIOMETER.gain list has " + std::to_string(radiometer.gain_per_chan.size()) +
+                         " entries but DEVICE.rx_channels has " +
+                         std::to_string(device.rx_channels.size()) + " channels");
     if (radiometer.sequence.empty() && !duration_s.has_value())
         warnings.push_back("RADIOMETER.sequence is empty and no --duration given; nothing to "
                            "capture unless a CLI duration override is supplied.");
@@ -369,7 +387,14 @@ bool Config::dump_effective(const std::string& path) const {
     o << "RADIOMETER:\n";
     o << "    freq: " << num(radiometer.freq) << "\n";
     o << "    rate: " << num(radiometer.rate) << "\n";
-    o << "    gain: " << num(radiometer.gain) << "\n";
+    if (radiometer.gain_per_chan.empty()) {
+        o << "    gain: " << num(radiometer.gain) << "\n";
+    } else {
+        o << "    gain: [";
+        for (std::size_t i = 0; i < radiometer.gain_per_chan.size(); ++i)
+            o << (i ? ", " : "") << num(radiometer.gain_per_chan[i]);
+        o << "]\n";
+    }
     if (radiometer.bw) o << "    bw: " << num(*radiometer.bw) << "\n";
     o << "    rx_ant: " << qs(radiometer.rx_ant) << "\n";
     o << "    chunk_secs: " << num(radiometer.chunk_secs) << "\n";
