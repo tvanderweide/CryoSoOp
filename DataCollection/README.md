@@ -298,7 +298,7 @@ deployment's hardware, network, and storage lives in **one file: `config/site.en
 4. **Crontab** — install the cron entry for `radiometer_run.sh` on the new machine (see the
    script header for the reference line). The wrapper sources `site.env` itself, so the cron
    line needs no env prefixes.
-5. **RX gain (in the YAML, not site.env)** — `RADIOMETER.gain` (54 dB) was set for this
+5. **RX gain (in the YAML, not site.env)** — `RADIOMETER.gain` (54 dB; ch1 currently 42 dB) was set for this
    system's antenna + front-end chain. It takes a scalar (all channels) or a per-channel list
    `[ch0, ch1]` when one input runs hotter than the other.
    A different LNA/cable/antenna chain needs its own gain check (capture, inspect levels for
