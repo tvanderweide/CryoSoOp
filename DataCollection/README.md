@@ -27,7 +27,7 @@ lives in the binary rather than in a per-capture shell loop.
 | `src/main.cpp` | CLI parsing, config load, `MODE: radiometer` enforcement; always runs the radiometer driver. |
 | `config/` | `radiometer_B210.yaml`, `SCHEMA.md` (authoritative key reference), `site.env` (per-site settings — see "Deploying at a new site"). |
 | `orchestration/` | `radiometer_run.sh` (cron wrapper), `probe_nvme.sh` (storage probe), `bbb_set_state.sh` (BBB cal-switch helper). |
-| `tools/` | `validate_output.py` (output-contract checker), `yaml_compat.py`. |
+| `tools/` | `validate_output.py` (output-contract checker), `clip_check.py` (ADC clipping / level check), `yaml_compat.py`. |
 | `CMakeLists.txt` | Build graph (see below). |
 
 ## Build
@@ -221,6 +221,10 @@ consumes it).
   file is present — a missing `events.csv` only warns (legacy pre-`cryosoop` captures predate it);
   a present-but-mismatched header fails. Prints a final `---> RADIOMETER PASS|FAIL` line. Exit `0`
   PASS / `1` FAIL / `2` usage error.
+- `tools/clip_check.py <run_dir | file.dat> [...]` — reads each capture in full and prints, per
+  file, the clipped fraction (|I| or |Q| ≥ 32700 codes), RMS / peak dBFS, crest factor, fraction
+  of samples above −6 dBFS, code extremes and DC, plus the applied RX gain line from `RunLog.log`.
+  Use it to set `RADIOMETER.gain`. Needs numpy only.
 
 The tools have no hard PyYAML dependency — they load YAML through `yaml_compat.py` (a bundled
 minimal parser, used unless PyYAML happens to be present).
