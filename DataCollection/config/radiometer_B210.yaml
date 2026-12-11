@@ -30,7 +30,10 @@ FILES:
 RADIOMETER:
     freq: 370e6                          # [Hz] UHF center
     rate: 20e6                           # [Hz] sample rate
-    gain: 54                             # [dB] RX gain, all channels; or per channel [ch0, ch1]
+    gain: [54, 42]                       # [dB] RX gain per channel [ch0, ch1] (or one scalar for all).
+                                         # ch1 at 42 dB keeps the reflected channel's impulsive
+                                         # interference off the ADC rail; return it to 54 once
+                                         # the interference is removed in hardware.
     bw: 20e6                             # [Hz] analog bandwidth (= rate if omitted)
     rx_ant: RX2                          # antenna port per channel
     chunk_secs: 10                       # [s] file rotation period (>= per-capture duration => 1 file)
