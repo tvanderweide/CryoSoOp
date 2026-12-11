@@ -38,6 +38,8 @@ namespace fs = std::filesystem;
 // a slot never straddles a chunk boundary awkwardly (matches SoOp_StressTest SLOT_SAMPS).
 constexpr std::size_t kSlotSamps = 250000;
 constexpr std::size_t kElemBytes = 4;  // sc16 = interleaved int16 I/Q
+// Console progress: one stdout line per this many written captures (events.csv logs every one).
+constexpr std::uint64_t kProgressEvery = 5;
 
 // One GiB in bytes; disk-floor math is expressed in GiB.
 constexpr std::uint64_t kGiB = 1ull << 30;
@@ -268,9 +270,12 @@ void run_radiometer(const Config& cfg, const std::string& save_root, bool until_
         nchan, std::vector<std::int16_t>(kSlotSamps * 2));
 
     bool aborted = false;
+    std::uint64_t captures_written = 0;
+    int pass = 0;
 
     // ---- sequence loop ---------------------------------------------------------------------
     do {
+        ++pass;
         for (const auto& step : sequence) {
             if (run_control::stop_requested()) break;
 
@@ -508,6 +513,13 @@ void run_radiometer(const Config& cfg, const std::string& save_root, bool until_
                 if (received < target_samps)
                     log.warn("capture " + base + " short: " + std::to_string(received) + "/" +
                              std::to_string(target_samps) + " samples.");
+                if (++captures_written % kProgressEvery == 0) {
+                    std::printf("[cryosoop] pass %d: %llu captures written; last %s (%s) %llu samp/ch\n",
+                                pass, static_cast<unsigned long long>(captures_written),
+                                base.c_str(), step.state.c_str(),
+                                static_cast<unsigned long long>(received));
+                    std::fflush(stdout);
+                }
                 if (writer_failed.load()) {
                     if (meta.abort_reason.empty())
                         meta.abort_reason = "writer thread failed (disk error)";
@@ -529,8 +541,18 @@ void run_radiometer(const Config& cfg, const std::string& save_root, bool until_
     meta.ring_max_fill_pct = ring->ring_max_occ_pct();
     counters.ring_drop_samps.fetch_add(ring->ring_drop_samps());
     meta.wall_end = iso_now();
+    // A SIGINT/SIGTERM stop (the normal end of --until-stopped) is recorded as interrupted, which
+    // makes the exit code 2; the capture in progress at the signal is kept, short.
+    const std::string stop = run_control::stop_reason();
+    if (!stop.empty()) {
+        meta.interrupted = true;
+        meta.extra.emplace_back("stop_reason", "\"" + stop + "\"");
+        log.warn("run stopped by " + stop + " after " + std::to_string(captures_written) +
+                 " captures (pass " + std::to_string(pass) + ").");
+    }
     log.event(ev::RUN_END, EventLog::kNaN, EventLog::kNaN, "", -1,
-              aborted ? "aborted" : "complete", meta.abort_reason);
+              aborted ? "aborted" : (meta.interrupted ? "interrupted" : "complete"),
+              meta.abort_reason.empty() ? stop : meta.abort_reason);
 }
 
 }  // namespace cryosoop

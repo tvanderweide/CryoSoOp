@@ -207,7 +207,10 @@ a trailing `Z`), and `RunLog.log` prefixes — are formatted in UTC in code, ind
 timezone; `summary.json` records `"wall_clock": "UTC"` so downstream tooling can tell UTC runs
 from legacy local-time data. Capture stop is by exact sample count (`duration_s * rate`),
 which fixes the old `rx_samples_to_file` 0.05 s wall-clock truncation. Exit code `0` = clean,
-`1` = completed with logged errors (dropped chunks — data still usable), `2` = fatal/aborted.
+`1` = completed with logged errors (dropped chunks — data still usable), `2` = fatal/aborted or
+stopped by a signal. A SIGINT/SIGTERM stop (how an `--until-stopped` run ends) sets
+`summary.json` `"interrupted": true` and `"stop_reason"`, and `RUN_END` reads `interrupted`; the
+capture in progress is kept, short. During a run, stdout shows one progress line every 5 captures.
 `events.csv` is the canonical event log (self-describing header row, checked by
 `tools/validate_output.py`); `RunLog.log` is the human-readable mirror (nothing downstream
 consumes it).
